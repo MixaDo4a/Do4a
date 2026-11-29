@@ -103,7 +103,7 @@ async function removeTaskWorktree(directory) {
   await run("git", ["worktree", "prune"], { cwd: repoRoot, env: codexEnvironment() }).catch(() => undefined);
 }
 
-function run(command, args, { cwd, env, input, timeoutMs = 4 * 60 * 60 * 1000 } = {}) {
+function run(command, args, { cwd, env, input, timeoutMs = 45 * 60 * 1000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
     const timer = setTimeout(() => child.kill(), timeoutMs);
