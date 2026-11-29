@@ -249,6 +249,7 @@ async function processOwnerQuestionCallback(callback: NonNullable<Update["callba
     p_response_type: decision,
     p_response_text: answer,
     p_actor_telegram_user_id: approverId,
+    p_response_source: "telegram",
   });
   if (error || !saved?.length) {
     await telegramCall("answerCallbackQuery", { callback_query_id: callback.id, text: "Не удалось сохранить решение.", show_alert: true }).catch(() => undefined);
@@ -277,18 +278,19 @@ async function processOwnerTextReply(message: NonNullable<Update["message"]>) {
     .select("id,telegram_message_id,status,staff_telegram_qa_reports(request_no)")
     .eq("telegram_message_id", replyMessageId).maybeSingle();
   const report = question?.staff_telegram_qa_reports as { request_no?: number } | null;
-  if (error || !question || question.status !== "pending" || !report?.request_no) return false;
+  if (error || !question || !["pending", "answered"].includes(question.status) || !report?.request_no) return false;
 
   const { data: saved, error: saveError } = await supabase.rpc("staff_answer_telegram_qa_owner_question", {
     p_question_id: question.id,
     p_response_type: "text",
     p_response_text: response.slice(0, 4000),
     p_actor_telegram_user_id: approverId,
+    p_response_source: "telegram",
   });
   if (saveError || !saved?.length) return false;
   await telegramCall("sendMessage", {
     chat_id: approverId,
-    text: `Ответ по заявке №${report.request_no} записан. Продолжу обработку.`,
+    text: `Ответ по заявке №${report.request_no} записан. Продолжу обработку без создания повторного вопроса.`,
   }).catch(() => undefined);
   return true;
 }
@@ -414,20 +416,27 @@ export async function POST(request: Request) {
       details: { bytes: bytes.byteLength, mime_type: contentType },
     });
     await supabase.from("staff_telegram_qa_reports").update({ status: "new" }).eq("id", report.id);
-    const acknowledgement = await telegramCall<{ message_id: number }>("sendMessage", {
-      chat_id: message.chat.id,
-      message_thread_id: message.message_thread_id,
-      text: `Заявка №${report.request_no} принята.`,
-    });
-    const acknowledgementMessageId = acknowledgement.message_id;
-    await supabase.from("staff_telegram_qa_reports")
-      .update({ acknowledgement_message_id: acknowledgementMessageId })
-      .eq("id", report.id);
+    let acknowledgementMessageId: number | null = null;
+    let acknowledgementError: string | null = null;
+    try {
+      const acknowledgement = await telegramCall<{ message_id: number }>("sendMessage", {
+        chat_id: message.chat.id,
+        message_thread_id: message.message_thread_id,
+        text: `Заявка №${report.request_no} принята.`,
+      });
+      acknowledgementMessageId = acknowledgement.message_id;
+      await supabase.from("staff_telegram_qa_reports")
+        .update({ acknowledgement_message_id: acknowledgementMessageId })
+        .eq("id", report.id);
+    } catch (error) {
+      acknowledgementError = (error instanceof Error ? error.message : "Telegram acknowledgement failed").slice(0, 500);
+    }
     await supabase.from("staff_telegram_qa_report_history").insert({
       report_id: report.id, event_type: "acknowledged", old_status: "new", new_status: "new", actor_type: "telegram",
       details: {
         group_notification_suppressed: false,
         acknowledgement_message_id: acknowledgementMessageId,
+        ...(acknowledgementError ? { acknowledgement_error: acknowledgementError } : {}),
       },
     });
     return NextResponse.json({ ok: true, request_no: report.request_no });
