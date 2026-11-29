@@ -247,7 +247,49 @@ let rerun = false;
 const pendingQuestions = new Set();
 const pendingReleases = new Map();
 const pendingPreparations = new Map();
+const pendingClaimReleases = new Map();
 const retryTimers = new Map();
+const claimReleaseStatePath = path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), "Do4aStaff", "staff-qa-worker", "pending-claim-releases.json");
+
+async function persistPendingClaimReleases() {
+  await mkdir(path.dirname(claimReleaseStatePath), { recursive: true });
+  await writeFile(claimReleaseStatePath, JSON.stringify([...pendingClaimReleases]), { encoding: "utf8", mode: 0o600 });
+}
+
+async function loadPendingClaimReleases() {
+  try {
+    const saved = JSON.parse(await readFile(claimReleaseStatePath, "utf8"));
+    if (!Array.isArray(saved)) return;
+    for (const [id, state] of saved) {
+      if (/^[0-9a-f-]{36}$/i.test(id) && Number.isInteger(state?.attempts) && state.attempts >= 0) {
+        pendingClaimReleases.set(id, { attempts: state.attempts, nextAttemptAt: Number(state.nextAttemptAt) || 0 });
+      }
+    }
+  } catch { /* No recovery file is expected on first run. */ }
+}
+
+async function retryPendingClaimReleases() {
+  for (const [reportId, state] of pendingClaimReleases) {
+    const delayMs = state.nextAttemptAt - Date.now();
+    if (delayMs > 0) {
+      scheduleRetry(`claim-release-${reportId}`, delayMs);
+      continue;
+    }
+    try {
+      await api(`/${encodeURIComponent(reportId)}/release`, { body: { error: "Review interrupted; safely returned for retry." } });
+      pendingClaimReleases.delete(reportId);
+      await persistPendingClaimReleases();
+      log(`Claim release recovered for report ${reportId.slice(0, 8)}; queue retry enabled`);
+    } catch (error) {
+      const attempts = state.attempts + 1;
+      const nextAttemptAt = Date.now() + Math.min(15 * 60_000, 60_000 * 2 ** Math.min(attempts - 1, 4));
+      pendingClaimReleases.set(reportId, { attempts, nextAttemptAt });
+      await persistPendingClaimReleases().catch(() => undefined);
+      log(`Claim release for report ${reportId.slice(0, 8)} failed; retry ${attempts} scheduled: ${error.message}`);
+      scheduleRetry(`claim-release-${reportId}`, nextAttemptAt - Date.now());
+    }
+  }
+}
 
 function scheduleRetry(key, delayMs = 5 * 60 * 1000) {
   if (retryTimers.has(key)) return;
@@ -297,6 +339,7 @@ async function drain() {
     do {
       rerun = false;
       for (const reportId of pendingPreparations.keys()) await attemptPreparation(reportId);
+      await retryPendingClaimReleases();
       const answers = await api("/owner-answers", { method: "GET" });
       if (answers.next_retry_at) {
         const retryDelay = Date.parse(answers.next_retry_at) - Date.now();
@@ -324,9 +367,11 @@ async function drain() {
         if (!next.report) break;
         try { await processReport(next.report); }
         catch (error) {
-          await api(`/${encodeURIComponent(next.report.id)}/release`, { body: { error: "Local event worker could not safely finish review; retry after resolving the worker issue." } }).catch(() => undefined);
+          pendingClaimReleases.set(next.report.id, { attempts: 0, nextAttemptAt: Date.now() });
+          await persistPendingClaimReleases().catch((releaseError) => log(`Could not persist report ${next.report.request_no} claim recovery: ${releaseError.message}`));
           log(`Report ${next.report.request_no} was returned for retry: ${error.message}`);
-          scheduleRetry(`report-${next.report.id}`);
+          await retryPendingClaimReleases();
+          if (pendingClaimReleases.has(next.report.id)) scheduleRetry(`claim-release-${next.report.id}`);
           break;
         }
       }
@@ -375,6 +420,7 @@ async function main() {
     return;
   }
   const releaseLock = await acquireLock();
+  await loadPendingClaimReleases();
   supabase = createClient(supabaseUrl, realtimeKey, { auth: { autoRefreshToken: false, persistSession: false } });
   channel = supabase.channel("local-staff-telegram-qa-worker");
   channel
@@ -392,8 +438,11 @@ async function main() {
       if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) log(`Realtime channel state: ${status}; waiting for reconnect`);
     });
 
-  log("Listening to Staff QA Realtime; no recurring queue polling is enabled.");
+  log("Listening to Staff QA Realtime with a one-minute safety reconciliation timer.");
+  const reconciliationTimer = setInterval(() => requestDrain("periodic safety reconciliation"), 60_000);
+  reconciliationTimer.unref();
   const shutdown = async () => {
+    clearInterval(reconciliationTimer);
     try { await supabase.removeChannel(channel); } catch { /* best-effort */ }
     await releaseLock();
     process.exit(0);
