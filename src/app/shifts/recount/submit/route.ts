@@ -70,5 +70,5 @@ export async function POST(request: NextRequest) {
     denominations: { coins_amount: coinsAmount, rows: denominationCounts },
   });
   if (error) return NextResponse.redirect(new URL(`/shifts/recount?storeId=${storeId}&shiftId=${shiftId}&message=error`, request.url), 303);
-  return NextResponse.redirect(new URL("/?message=cash-counted", request.url), 303);
+  return NextResponse.redirect(new URL(`/shifts/recount?storeId=${storeId}&shiftId=${shiftId}&message=saved`, request.url), 303);
 }
