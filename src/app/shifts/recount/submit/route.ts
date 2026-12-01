@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { getCurrentEmployeeId, getCurrentRoleCodes } from "@/lib/auth/roles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest) {
   const { roles } = await getCurrentRoleCodes();
   const { employeeId } = await getCurrentEmployeeId();
   if (!user || !employeeId || !roles.includes("manager") || !storeId || !shiftId || !Number.isFinite(coinsAmount) || coinsAmount < 0 || !Number.isFinite(withdrawalAmount) || withdrawalAmount < 0 || (withdrawalAmount > 0 && !withdrawalComment)) {
-    return NextResponse.redirect(new URL("/", request.url), 303);
+    return NextResponse.redirect(new URL(`/shifts/recount?storeId=${storeId}&shiftId=${shiftId}&message=error`, request.url), 303);
   }
 
   const { data: shift } = await supabase
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest) {
     .eq("opened_by_employee_id", employeeId)
     .in("status", ["opened", "correction_required"])
     .maybeSingle();
-  if (!shift) return NextResponse.redirect(new URL("/", request.url), 303);
+  if (!shift) return NextResponse.redirect(new URL(`/shifts/recount?storeId=${storeId}&shiftId=${shiftId}&message=error`, request.url), 303);
 
   const { data: denominations } = await supabase.from("cash_denominations").select("id, value").eq("is_active", true).gte("value", 1).neq("value", 3);
   const denominationCounts = (denominations ?? []).map((denomination) => ({
@@ -70,5 +71,7 @@ export async function POST(request: NextRequest) {
     denominations: { coins_amount: coinsAmount, rows: denominationCounts },
   });
   if (error) return NextResponse.redirect(new URL(`/shifts/recount?storeId=${storeId}&shiftId=${shiftId}&message=error`, request.url), 303);
+  revalidatePath("/");
+  revalidatePath("/cash");
   return NextResponse.redirect(new URL(`/shifts/recount?storeId=${storeId}&shiftId=${shiftId}&message=saved`, request.url), 303);
 }
