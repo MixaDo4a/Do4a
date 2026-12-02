@@ -89,7 +89,7 @@ test("task KPI includes assigned and store tasks only during the employee's elig
   assert.deepEqual(summarizeEmployeeTaskKpi(worker, tasks, "2026-10"), { total: 3, onTime: 1, percent: 33.33 });
 });
 
-test("distributes the network fund by confirmed Urban/Nautilus hours after four shifts", () => {
+test("allocates each store's network fund only to eligible confirmed workers", () => {
   const workers = [
     employee("first", { shifts: [1, 2, 3, 4].map((id) => shift(`f${id}`, "urban", { paidHours: 10, confirmedHours: true })) }),
     employee("second", { shifts: [1, 2, 3, 4].map((id) => shift(`s${id}`, "nautilus", { paidHours: 15, confirmedHours: true })) }),
@@ -97,10 +97,26 @@ test("distributes the network fund by confirmed Urban/Nautilus hours after four 
     employee("unconfirmed", { shifts: [1, 2, 3, 4].map((id) => shift(`u${id}`, "urban")) }),
   ];
   const shares = distributeNetworkPackage(workers, new Set(["urban", "nautilus"]));
-  assert.equal(shares.get("first"), 4_000);
-  assert.equal(shares.get("second"), 6_000);
+  assert.equal(shares.get("first"), 10_000);
+  assert.equal(shares.get("second"), 10_000);
   assert.equal(shares.has("three-shifts"), false);
   assert.equal(shares.has("unconfirmed"), false);
+});
+
+test("allocates a separate 10,000 network fund for each store", () => {
+  const workers = [
+    employee("urban-one", { shifts: [1, 2, 3, 4].map((id) => shift(`u1-${id}`, "urban", { paidHours: 10, confirmedHours: true })) }),
+    employee("urban-two", { shifts: [1, 2, 3, 4].map((id) => shift(`u2-${id}`, "urban", { paidHours: 15, confirmedHours: true })) }),
+    employee("nautilus-one", { shifts: [1, 2, 3, 4].map((id) => shift(`n1-${id}`, "nautilus", { paidHours: 10, confirmedHours: true })) }),
+    employee("nautilus-two", { shifts: [1, 2, 3, 4].map((id) => shift(`n2-${id}`, "nautilus", { paidHours: 15, confirmedHours: true })) }),
+  ];
+  const shares = distributeNetworkPackage(workers, new Set(["urban", "nautilus"]));
+
+  assert.equal(shares.get("urban-one"), 4_000);
+  assert.equal(shares.get("urban-two"), 6_000);
+  assert.equal(shares.get("nautilus-one"), 4_000);
+  assert.equal(shares.get("nautilus-two"), 6_000);
+  assert.equal([...shares.values()].reduce((sum, value) => sum + value, 0), 20_000);
 });
 
 test("applies checklist quality to hourly pay per store but not to commission or bonuses", () => {

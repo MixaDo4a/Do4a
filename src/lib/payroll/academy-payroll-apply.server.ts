@@ -4,6 +4,7 @@ import { DEFAULT_TIME_ZONE } from "@/lib/timezone";
 import { loadAcademyPayLevels } from "@/lib/payroll/academy-level.server";
 import {
   calculateAcademyPayrollPreview,
+  distributeNetworkPackage,
   type PreviewEmployee,
   type PreviewRate,
   type PreviewShift,
@@ -313,15 +314,9 @@ export async function applyAcademyPayrollToCalculatedRows(
   });
 
   const networkStoreIds = new Set(academyStores.filter((store) => networkStoreName(store.name)).map((store) => store.id));
-  const networkEligible = new Map<string, { shifts: Set<string>; hours: number }>();
-  for (const [employeeId, shifts] of academyShiftsByEmployee) {
-    const eligibleShifts = shifts.filter((shift) => networkStoreIds.has(shift.storeId) && shift.confirmedHours);
-    const ids = new Set(eligibleShifts.map((shift) => shift.id));
-    const hours = eligibleShifts.reduce((sum, shift) => sum + shift.paidHours, 0);
-    if (ids.size > 3 && hours > 0) networkEligible.set(employeeId, { shifts: ids, hours });
-  }
-  const networkTotalHours = [...networkEligible.values()].reduce((sum, row) => sum + row.hours, 0);
-  const networkShareByEmployee = new Map([...networkEligible].map(([employeeId, row]) => [employeeId, networkTotalHours > 0 ? 10_000 * row.hours / networkTotalHours : 0]));
+  const networkShareByEmployee = distributeNetworkPackage(
+    [...academyShiftsByEmployee].map(([id, shifts]) => ({ id, shifts })), networkStoreIds,
+  );
   const mentorshipByEmployee = new Map<string, number>();
   for (const row of paidPackages.data ?? []) {
     if (row.package_type === "mentorship") mentorshipByEmployee.set(row.employee_id, (mentorshipByEmployee.get(row.employee_id) ?? 0) + amount(row.amount));
