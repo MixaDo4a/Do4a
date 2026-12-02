@@ -60,7 +60,7 @@ const adjustmentLabels: Record<string, string> = {
   advance: "Аванс",
   inventory: "Инвентаризация",
   expiration: "Просрочка",
-  product: "Корректировка под ЗП",
+  product: "Товары «Под зарплату»",
 };
 
 function currentMonth() {
@@ -228,7 +228,7 @@ export default async function PayrollStatementPage({ searchParams }: PageProps) 
                 <p className="flex justify-between border-b border-line pb-2"><span>Авансы по закрытию смен</span><span>-{money(entry.advance_amount)}</span></p>
                 <p className="flex justify-between border-b border-line pb-2"><span>Просрочка</span><span>-{money(entry.expiration_writeoff_amount)}</span></p>
                 <p className="flex justify-between border-b border-line pb-2"><span>Инвентарные потери</span><span>-{money(entry.inventory_loss_amount)}</span></p>
-                <p className="flex justify-between border-b border-line pb-2"><span>Корректировки под ЗП</span><span>-{money(entry.product_writeoff_amount)}</span></p>
+                <p className="flex justify-between border-b border-line pb-2"><span>Отдельные списания товара</span><span>-{money(entry.product_writeoff_amount)}</span></p>
                 {entry.carryover_debt_amount > 0 ? <p className="flex justify-between border-b border-line pb-2"><span>Долг с прошлого месяца</span><span>-{money(entry.carryover_debt_amount)}</span></p> : null}
               </div>
             </div>
