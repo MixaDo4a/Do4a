@@ -106,7 +106,7 @@ async function recalculateShiftPayroll(
 ) {
   const { data: shift, error: shiftError } = await supabase
     .from("shifts")
-    .select("shift_date, opened_by_employee_id, shift_participants(employee_id)")
+    .select("store_id, shift_date, opened_by_employee_id, shift_participants(employee_id)")
     .eq("id", shiftId)
     .maybeSingle();
   if (shiftError) throw new Error(shiftError.message);
@@ -114,14 +114,30 @@ async function recalculateShiftPayroll(
 
   const participants = (shift.shift_participants ?? []) as { employee_id: string }[];
   const employeeIds = new Set([shift.opened_by_employee_id, advanceRecipientEmployeeId, ...participants.map((row) => row.employee_id)].filter((id): id is string => Boolean(id)));
+  const periodMonth = `${shift.shift_date.slice(0, 7)}-01`;
+  const nextMonth = new Date(Date.UTC(Number(periodMonth.slice(0, 4)), Number(periodMonth.slice(5, 7)), 1)).toISOString().slice(0, 10);
+  const { data: monthShifts, error: monthShiftsError } = await supabase
+    .from("shifts")
+    .select("shift_participants(employee_id)")
+    .eq("store_id", shift.store_id)
+    .in("status", ["closed", "auto_closed"])
+    .eq("is_erroneous", false)
+    .gte("shift_date", periodMonth)
+    .lt("shift_date", nextMonth);
+  if (monthShiftsError) throw new Error(monthShiftsError.message);
+  for (const monthShift of monthShifts ?? []) {
+    for (const participant of monthShift.shift_participants as { employee_id: string }[]) {
+      employeeIds.add(participant.employee_id);
+    }
+  }
   for (const employeeId of employeeIds) {
     const { error } = await supabase.rpc("calculate_employee_payroll_period", {
       p_employee_id: employeeId,
-      p_period_month: `${shift.shift_date.slice(0, 7)}-01`,
+      p_period_month: periodMonth,
     });
     if (error) throw new Error(error.message);
   }
-  await applyAcademyPayrollToCalculatedRows(supabase, `${shift.shift_date.slice(0, 7)}-01`, [...employeeIds]);
+  await applyAcademyPayrollToCalculatedRows(supabase, periodMonth, [...employeeIds]);
 }
 
 async function notifyShiftClosed(

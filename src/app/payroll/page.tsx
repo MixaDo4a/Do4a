@@ -118,7 +118,7 @@ const adjustmentLabels: Record<string, string> = {
   advance: "Аванс",
   inventory: "Инвентаризация",
   expiration: "Просрочка",
-  product: "Корректировка под ЗП",
+  product: "Товары «Под зарплату»",
 };
 
 function currentMonth() {
@@ -400,12 +400,12 @@ export default async function PayrollPage({ searchParams }: PageProps) {
                   <span>Авансы: -{money(adjustmentTotals.advance)}</span>
                   <span>Корректировки инвенты: -{money(adjustmentTotals.inventory)}</span>
                   <span>Корректировки просрока: -{money(adjustmentTotals.expiration)}</span>
-                  <span>Корректировки под ЗП: -{money(adjustmentTotals.product)}</span>
-                  <span>Итого премии/вычеты: {money(entry.manual_bonus_amount)}</span>
+                  <span>Товары «Под зарплату»: -{money(adjustmentTotals.product)}</span>
+                  <span>Ручные корректировки всего (учтены в расчёте): {money(entry.manual_bonus_amount)}</span>
                   <span>Авансы: -{money(entry.advance_amount)}</span>
                   <span>Просрок: -{money(entry.expiration_writeoff_amount)}</span>
                   <span>Инвента: -{money(entry.inventory_loss_amount)}</span>
-                  <span>Под ЗП: -{money(entry.product_writeoff_amount)}</span>
+                  <span>Отдельные списания товара: -{money(entry.product_writeoff_amount)}</span>
                   {entry.carryover_debt_amount > 0 ? <span>Долг с прошлого месяца: -{money(entry.carryover_debt_amount)}</span> : null}
                 </div>
               </Link>
@@ -485,7 +485,7 @@ export default async function PayrollPage({ searchParams }: PageProps) {
                   <p className="flex justify-between border-b border-line pb-2"><span>Авансы по закрытию смен</span><span>-{money(selectedEntry.advance_amount)}</span></p>
                   <p className="flex justify-between border-b border-line pb-2"><span>Просрочка</span><span>-{money(selectedEntry.expiration_writeoff_amount)}</span></p>
                   <p className="flex justify-between border-b border-line pb-2"><span>Инвентарные потери</span><span>-{money(selectedEntry.inventory_loss_amount)}</span></p>
-                  <p className="flex justify-between border-b border-line pb-2"><span>Корректировки под ЗП</span><span>-{money(selectedEntry.product_writeoff_amount)}</span></p>
+                  <p className="flex justify-between border-b border-line pb-2"><span>Отдельные списания товара</span><span>-{money(selectedEntry.product_writeoff_amount)}</span></p>
                   {selectedEntry.carryover_debt_amount > 0 ? <p className="flex justify-between border-b border-line pb-2"><span>Долг с прошлого месяца</span><span>-{money(selectedEntry.carryover_debt_amount)}</span></p> : null}
                 </div>
               </div>
