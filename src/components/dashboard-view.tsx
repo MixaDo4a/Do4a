@@ -45,6 +45,7 @@ type EmployeeMetric = {
   byStore: Record<string, EmployeeStoreMetric>;
   payrollParts: null | {
     mode: "academy" | "legacy"; sales: number; base: number; bonus: number; advances: number; deductions: number;
+    expiration: number; inventory: number; product: number;
     hourly: number; commission: number; taskBonus: number; checklistBonus: number; commercialKpiBonus: number;
     contestBonus: number; networkPackage: number; mentorshipPackage: number; paidHours: number;
   };
@@ -719,7 +720,8 @@ function EmployeeStoreRow({ employee, store, period, expanded, onToggle }: {
       </div>
       {employee.payrollParts ? <div className="mt-3 grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
         <Detail label="Продажи / премии" value={`${rubles(employee.payrollParts.sales)} / ${rubles(employee.payrollParts.bonus)}`} />
-        <Detail label="Оклад / авансы / удержания" value={`${rubles(employee.payrollParts.base)} / ${rubles(employee.payrollParts.advances)} / ${rubles(employee.payrollParts.deductions)}`} />
+        <Detail label="Оклад / авансы / удержания всего" value={`${rubles(employee.payrollParts.base)} / ${rubles(employee.payrollParts.advances)} / ${rubles(employee.payrollParts.deductions)}`} />
+        <Detail label="Удержания: просрочка / инвентаризация / товары под зарплату" value={`${rubles(employee.payrollParts.expiration)} / ${rubles(employee.payrollParts.inventory)} / ${rubles(employee.payrollParts.product)}`} />
         {employee.payrollParts.mode === "academy" ? <>
           <Detail label="Академия: часы / почасовая часть" value={`${metric(employee.payrollParts.paidHours, 1)} ч. / ${rubles(employee.payrollParts.hourly)}`} />
           <Detail label="Комиссия / задачи / чек-лист" value={`${rubles(employee.payrollParts.commission)} / ${rubles(employee.payrollParts.taskBonus)} / ${rubles(employee.payrollParts.checklistBonus)}`} />

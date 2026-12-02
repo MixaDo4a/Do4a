@@ -640,6 +640,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
         sales: asNumber(payrollEntry.sales_pay_amount), base: asNumber(payrollEntry.base_salary_amount),
         bonus: asNumber(payrollEntry.plan_bonus_amount) + asNumber(payrollEntry.manual_bonus_amount),
         advances: asNumber(payrollEntry.advance_amount), deductions: asNumber(payrollEntry.expiration_writeoff_amount) + asNumber(payrollEntry.inventory_loss_amount) + asNumber(payrollEntry.product_writeoff_amount),
+        expiration: asNumber(payrollEntry.expiration_writeoff_amount), inventory: asNumber(payrollEntry.inventory_loss_amount),
+        product: asNumber(payrollEntry.product_writeoff_amount),
         hourly: asNumber(academyBreakdown?.hourlyPay as number | string | null),
         commission: asNumber(academyBreakdown?.commission as number | string | null),
         taskBonus: asNumber(academyBreakdown?.taskBonus as number | string | null),
