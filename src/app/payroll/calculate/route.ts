@@ -21,6 +21,8 @@ function payrollUrl(request: NextRequest, message: string, periodMonth?: string,
 export async function POST(request: NextRequest) {
   const formData = await request.formData();
   const periodMonth = String(formData.get("period_month") ?? "").trim();
+  const recalculateWorkHours = formData.get("recalculate_work_hours") === "yes";
+  const recalculateStoreId = String(formData.get("recalculate_store_id") ?? "").trim();
 
   if (!periodMonth) {
     return NextResponse.redirect(payrollUrl(request, "period-required"), 303);
@@ -39,10 +41,26 @@ export async function POST(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url), 303);
   }
 
-  const { roles } = await getCurrentRoleCodes();
+  const { roles } = await getCurrentRoleCodes(supabase, user);
 
   if (!hasAnyRole(roles, MANAGE_ROLES)) {
     return NextResponse.redirect(payrollUrl(request, "calculate-error", periodMonth, "Недостаточно прав."), 303);
+  }
+
+  if (recalculateWorkHours && (!/^[0-9a-f-]{36}$/i.test(recalculateStoreId)
+    || !hasAnyRole(roles, ["super_admin", "developer"]))) {
+    return NextResponse.redirect(payrollUrl(request, "work-time-store-required", periodMonth), 303);
+  }
+
+  if (recalculateWorkHours) {
+    const { error: workTimeError } = await supabase.rpc("recalculate_confirmed_shift_hours", {
+      p_period_month: `${periodMonth}-01`,
+      p_store_id: recalculateStoreId,
+      p_reason: `Пересчёт подтверждённых часов за ${periodMonth} по исправленному графику магазина`,
+    });
+    if (workTimeError) {
+      return NextResponse.redirect(payrollUrl(request, "calculate-error", periodMonth, workTimeError.message), 303);
+    }
   }
 
   const { error } = await supabase.rpc("calculate_payroll_period", {
@@ -60,6 +78,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.redirect(payrollUrl(request, "calculate-error", periodMonth, detail), 303);
   }
 
-  return NextResponse.redirect(payrollUrl(request, "calculated", periodMonth), 303);
+  return NextResponse.redirect(payrollUrl(request, recalculateWorkHours ? "hours-recalculated" : "calculated", periodMonth), 303);
 }
 

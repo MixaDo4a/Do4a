@@ -108,6 +108,8 @@ const messages: Record<string, string> = {
   "period-required": "Укажите месяц.",
   "calculate-error": "Не удалось пересчитать зарплату.",
   calculated: "Зарплата пересчитана.",
+  "hours-recalculated": "Часы по исправленному графику и зарплата пересчитаны.",
+  "work-time-store-required": "Для пересчёта часов выберите магазин.",
 };
 
 const adjustmentLabels: Record<string, string> = {
@@ -330,8 +332,10 @@ export default async function PayrollPage({ searchParams }: PageProps) {
 
         <PayrollMonthForm
           canRecalculate={canRecalculate}
+          canRecalculateWorkHours={hasAnyRole(roles, ["super_admin", "developer"])}
           filters={{ city: selectedCity, storeId: selectedStoreId, employeeId: selectedFilterEmployeeId }}
           month={month}
+          stores={accessibleStores.map(({ id, name }) => ({ id, name }))}
         />
         {hasAnyRole(roles, ["super_admin", "developer"]) ? (
           <Link className="mt-3 inline-flex h-10 items-center rounded-md border border-brand/40 px-3 text-sm font-semibold text-brand" href={`/payroll/academy-preview?period=${month}`}>
