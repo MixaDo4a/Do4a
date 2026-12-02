@@ -5,6 +5,7 @@ import { SectionHeader } from "@/components/section-header";
 import { getCurrentEmployeeId, getCurrentRoleCodes, hasAnyRole, OPEN_SHIFT_ROLES } from "@/lib/auth/roles";
 import { getAccessibleStores } from "@/lib/auth/stores";
 import { employeeName } from "@/lib/display";
+import { canOpenForEmployeeAtAvailableStore, type EmployeeStoreAssignment } from "@/lib/shifts/open-shift-eligibility";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 type PageProps = {
@@ -15,6 +16,7 @@ type EmployeeRow = {
   id: string;
   full_name: string;
   primary_store_id: string | null;
+  employee_store_assignments: EmployeeStoreAssignment[];
 };
 
 const messages: Record<string, string> = {
@@ -53,7 +55,7 @@ export default async function OpenShiftPage({ searchParams }: PageProps) {
     getAccessibleStores(supabase),
     supabase
       .from("employees")
-      .select("id, full_name, primary_store_id")
+      .select("id, full_name, primary_store_id, employee_store_assignments(store_id, valid_from, valid_to)")
       .eq("is_active", true)
       .order("full_name")
       .returns<EmployeeRow[]>(),
@@ -77,9 +79,14 @@ export default async function OpenShiftPage({ searchParams }: PageProps) {
     full_name: employeeName(employee),
   }));
   const storeIds = new Set(availableStores.map((store) => store.id));
-  const filteredEmployees = employees.filter((employee) => employee.primary_store_id ? storeIds.has(employee.primary_store_id) : true);
-  const canOpen = availableStores.length > 0 && filteredEmployees.length > 0;
   const shiftDate = todayIso();
+  const filteredEmployees = employees.filter((employee) => canOpenForEmployeeAtAvailableStore(
+    employee.employee_store_assignments,
+    employee.primary_store_id,
+    storeIds,
+    shiftDate,
+  ));
+  const canOpen = availableStores.length > 0 && filteredEmployees.length > 0;
   const managerOnly = roles.includes("manager") && !roles.some((role) => ["store_manager", "super_admin", "developer"].includes(role));
   const currentEmployee = filteredEmployees.find((employee) => employee.id === currentEmployeeId);
 

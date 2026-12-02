@@ -56,13 +56,13 @@ export async function POST(request: NextRequest) {
   }
 
   const { data: openShift, error: openShiftError } = await supabase.from("shifts")
-    .select("id")
+    .select("id, shift_date")
     .eq("store_id", storeId)
     .in("status", ["opened", "correction_required"])
     .limit(1)
     .maybeSingle();
   if (openShiftError) return NextResponse.redirect(openUrl(request, "open-error", openShiftError.message), 303);
-  if (openShift) return NextResponse.redirect(openUrl(request, "store-busy"), 303);
+  if (openShift) return NextResponse.redirect(openUrl(request, "store-busy", `В выбранном магазине уже открыта смена за ${openShift.shift_date}.`), 303);
 
   const { employeeId: currentEmployeeId } = await getCurrentEmployeeId();
   const managerOnly = roles.includes("manager") && !roles.some((role) => ["store_manager", "super_admin", "developer"].includes(role));
@@ -73,17 +73,20 @@ export async function POST(request: NextRequest) {
   if (currentEmployeeId) {
     const { data: activeParticipation, error: activeParticipationError } = await supabase
       .from("shift_participants")
-      .select("shift_id, shifts!inner(status)")
+      .select("shift_id, shifts!inner(store_id, shift_date, status, stores(name))")
       .eq("employee_id", currentEmployeeId)
       .in("shifts.status", ["opened", "correction_required"])
       .limit(1)
+      .returns<{ shift_id: string; shifts: { store_id: string; shift_date: string; status: string; stores: { name: string } | null } }[]>()
       .maybeSingle();
 
     if (activeParticipationError) {
       return NextResponse.redirect(openUrl(request, "open-error", activeParticipationError.message), 303);
     }
     if (activeParticipation) {
-      return NextResponse.redirect(openUrl(request, "open-error", "У сотрудника уже есть открытая смена."), 303);
+      const storeName = activeParticipation.shifts.stores?.name ?? "другом магазине";
+      const detail = `У вас есть незакрытая смена на «${storeName}» за ${activeParticipation.shifts.shift_date}. Сначала закройте её. Если вы уже закрыли эту смену, обратитесь к управляющему для проверки её статуса.`;
+      return NextResponse.redirect(openUrl(request, "open-error", detail), 303);
     }
   }
 
