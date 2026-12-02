@@ -310,16 +310,26 @@ export function DashboardView({ initialPeriod, periods, initialMainTab, initialS
   const activeEmployees = employeesInStores.filter((employee) => employee.shiftCount > 0);
   const filteredMissingChecklistEmployees = missingChecklistEmployees.filter((employee) => employee.storeIds.some((id) => visibleStoreIds.has(id)));
   const closedShiftsByCity = useMemo(() => {
-    const groups = new Map<string, ClosedShiftDashboardItem[]>();
+    const groups = new Map<string, Map<string, { storeName: string; rows: ClosedShiftDashboardItem[] }>>();
     for (const shift of closedShifts) {
       if ((city && shift.city !== city) || (storeId && shift.storeId !== storeId)) continue;
-      const rows = groups.get(shift.city) ?? [];
-      rows.push(shift);
-      groups.set(shift.city, rows);
+      const storesInCity = groups.get(shift.city) ?? new Map<string, { storeName: string; rows: ClosedShiftDashboardItem[] }>();
+      const storeGroup = storesInCity.get(shift.storeId) ?? { storeName: shift.storeName, rows: [] };
+      storeGroup.rows.push(shift);
+      storesInCity.set(shift.storeId, storeGroup);
+      groups.set(shift.city, storesInCity);
     }
-    return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right, "ru"));
+    return [...groups.entries()]
+      .sort(([left], [right]) => left.localeCompare(right, "ru"))
+      .map(([cityName, storesInCity]) => [
+        cityName,
+        [...storesInCity.entries()]
+          .sort(([, left], [, right]) => left.storeName.localeCompare(right.storeName, "ru"))
+          .map(([id, store]) => ({ id, ...store })),
+      ] as const);
   }, [closedShifts, city, storeId]);
-  const closedShiftCount = closedShiftsByCity.reduce((sum, [, rows]) => sum + rows.length, 0);
+  const closedShiftCount = closedShiftsByCity.reduce((sum, [, storeGroups]) =>
+    sum + storeGroups.reduce((citySum, storeGroup) => citySum + storeGroup.rows.length, 0), 0);
   const overview = useMemo(() => {
     const daily = new Map<string, number>();
     for (const store of filteredStores) for (const point of store.dailySales) daily.set(point.date, (daily.get(point.date) ?? 0) + point.amount);
@@ -523,27 +533,34 @@ export function DashboardView({ initialPeriod, periods, initialMainTab, initialS
                 <span className="shrink-0 text-xs font-normal text-white/45">{closedShiftCount} смен · {closedShiftsByCity.length} городов</span>
               </summary>
               <div className="grid gap-2 border-t border-white/8 p-2 sm:p-3">
-                {closedShiftsByCity.map(([cityName, rows]) => <details key={cityName} className="rounded border border-white/8 bg-black/20">
+                {closedShiftsByCity.map(([cityName, storeGroups]) => <details key={cityName} className="rounded border border-white/8 bg-black/20">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-xs font-semibold marker:hidden">
                     <span className="flex min-w-0 items-center gap-2"><ChevronDown size={13} className="shrink-0 text-white/40" /><span className="truncate">{cityName}</span></span>
-                    <span className="shrink-0 text-[11px] font-normal text-white/45">{rows.length} смен</span>
+                    <span className="shrink-0 text-[11px] font-normal text-white/45">{storeGroups.reduce((sum, storeGroup) => sum + storeGroup.rows.length, 0)} смен · {storeGroups.length} магазинов</span>
                   </summary>
-                  <div className="grid gap-1.5 border-t border-white/8 p-2">
-                    {rows.map((shift) => <article key={shift.id} className="grid items-center gap-2 rounded border border-white/8 bg-[#100c0d]/70 px-2.5 py-2 sm:grid-cols-[minmax(180px,1.4fr)_repeat(3,minmax(76px,auto))_auto]">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                          <span className="font-semibold text-white">{new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${shift.shiftDate}T00:00:00Z`))}</span>
-                          <span className="text-white/65">{shift.storeName}</span>
-                          <span className="text-white/40">{shift.status === "auto_closed" ? "Автозакрыта" : "Закрыта"}</span>
-                          {shift.isErroneous ? <span className="text-red-300">Ошибочная</span> : null}
-                        </div>
-                        <p className="mt-0.5 truncate text-[10px] text-white/45">{shift.employees.length ? shift.employees.join(" · ") : "Сотрудники не указаны"}</p>
+                  <div className="grid gap-2 border-t border-white/8 p-2">
+                    {storeGroups.map((storeGroup) => <details key={storeGroup.id} className="rounded border border-white/8 bg-[#0b0809]/70">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-xs font-semibold marker:hidden">
+                        <span className="flex min-w-0 items-center gap-2"><ChevronDown size={12} className="shrink-0 text-white/35" /><span className="truncate">{storeGroup.storeName}</span></span>
+                        <span className="shrink-0 text-[11px] font-normal text-white/45">{storeGroup.rows.length} смен</span>
+                      </summary>
+                      <div className="grid gap-1.5 border-t border-white/8 p-2">
+                        {storeGroup.rows.map((shift) => <article key={shift.id} className="grid items-center gap-2 rounded border border-white/8 bg-[#100c0d]/70 px-2.5 py-2 sm:grid-cols-[minmax(180px,1.4fr)_repeat(3,minmax(76px,auto))_auto]">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                              <span className="font-semibold text-white">{new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${shift.shiftDate}T00:00:00Z`))}</span>
+                              <span className="text-white/40">{shift.status === "auto_closed" ? "Автозакрыта" : "Закрыта"}</span>
+                              {shift.isErroneous ? <span className="text-red-300">Ошибочная</span> : null}
+                            </div>
+                            <p className="mt-0.5 truncate text-[10px] text-white/45">{shift.employees.length ? shift.employees.join(" · ") : "Сотрудники не указаны"}</p>
+                          </div>
+                          <span className="text-left text-[11px] text-white/65 sm:text-right">{shift.netRevenue === null ? "Нет отчёта" : rubles(shift.netRevenue)}</span>
+                          <span className="text-[11px] text-white/55 sm:text-right">{shift.receiptCount === null ? "—" : `${number.format(shift.receiptCount)} чеков`}</span>
+                          <span className="text-[11px] text-white/55 sm:text-right">{shift.itemsSoldCount === null ? "—" : `${number.format(shift.itemsSoldCount)} шт.`}</span>
+                          <Link className="inline-flex h-8 items-center justify-center rounded border border-white/12 px-2.5 text-xs font-semibold text-white/80 hover:border-brand/50 hover:text-white" href={`/shifts/${shift.id}`}>Открыть / исправить</Link>
+                        </article>)}
                       </div>
-                      <span className="text-left text-[11px] text-white/65 sm:text-right">{shift.netRevenue === null ? "Нет отчёта" : rubles(shift.netRevenue)}</span>
-                      <span className="text-[11px] text-white/55 sm:text-right">{shift.receiptCount === null ? "—" : `${number.format(shift.receiptCount)} чеков`}</span>
-                      <span className="text-[11px] text-white/55 sm:text-right">{shift.itemsSoldCount === null ? "—" : `${number.format(shift.itemsSoldCount)} шт.`}</span>
-                      <Link className="inline-flex h-8 items-center justify-center rounded border border-white/12 px-2.5 text-xs font-semibold text-white/80 hover:border-brand/50 hover:text-white" href={`/shifts/${shift.id}`}>Открыть / исправить</Link>
-                    </article>)}
+                    </details>)}
                   </div>
                 </details>)}
               </div>
