@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { registerStaffQaWebhook, staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
+import { hasRussianProse, registerStaffQaWebhook, staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +24,9 @@ export async function POST(request: Request, context: { params: Promise<{ report
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
   if (!body.deployment_id || body.deployment_id.length > 128 || !body.summary?.trim() || body.summary.length > 4000) {
     return NextResponse.json({ error: "Preview deployment and summary are required" }, { status: 400 });
+  }
+  if (!hasRussianProse(body.summary)) {
+    return NextResponse.json({ error: "Описание изменений для владельца должно быть написано по-русски" }, { status: 400 });
   }
   try {
     const teamId = requiredEnv("STAFF_QA_VERCEL_TEAM_ID");
@@ -81,7 +84,7 @@ export async function POST(request: Request, context: { params: Promise<{ report
       "STAFF · СОГЛАСОВАНИЕ ПУБЛИКАЦИИ",
       `Заявка №${report.request_no}`,
       `Исправление: ${body.summary.trim()}`,
-      `Preview: ${candidateUrl}`,
+      `Сборка для проверки: ${candidateUrl}`,
       `Коммит: ${sha}`,
       "Публикация затронет только Do4a Staff.",
     ].join("\n\n");

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/service-role";
+export { hasRussianProse } from "@/lib/staff-telegram-qa-language";
 
 export const STAFF_QA_BUCKET = "staff-telegram-qa";
 

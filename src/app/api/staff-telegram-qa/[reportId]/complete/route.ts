@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
+import { hasRussianProse, staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
 import { saveStaffQaReview } from "@/lib/staff-telegram-qa-review";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ export async function POST(request: Request, context: { params: Promise<{ report
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
   const summary = body.summary?.trim();
-  if (!/^[0-9a-f-]{36}$/i.test(reportId) || !summary || summary.length > 4000) {
+  if (!/^[0-9a-f-]{36}$/i.test(reportId) || !summary || summary.length > 4000 || !hasRussianProse(summary)) {
     return NextResponse.json({ error: "A valid report and completion summary are required" }, { status: 400 });
   }
 

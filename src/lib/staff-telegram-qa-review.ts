@@ -1,4 +1,4 @@
-import { staffQaSupabase, telegramCall } from "@/lib/staff-telegram-qa";
+import { hasRussianProse, staffQaSupabase, telegramCall } from "@/lib/staff-telegram-qa";
 
 export type StaffQaReview = {
   category: string;
@@ -9,6 +9,10 @@ export type StaffQaReview = {
 };
 
 export async function saveStaffQaReview(reportId: string, review: StaffQaReview) {
+  if (!hasRussianProse(review.summary) || (review.basis?.trim() && !hasRussianProse(review.basis)) ||
+      (review.next_step?.trim() && !hasRussianProse(review.next_step))) {
+    throw new Error("Review text must be written in Russian");
+  }
   const supabase = staffQaSupabase();
   const { data: report, error: reportError } = await supabase.from("staff_telegram_qa_reports")
     .select("id,request_no,telegram_chat_id,telegram_thread_id,telegram_message_id,status")

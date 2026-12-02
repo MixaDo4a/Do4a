@@ -1,5 +1,5 @@
 import { after, NextResponse } from "next/server";
-import { constantTimeSecretMatches, registerStaffQaWebhook, staffQaSupabase, STAFF_QA_BUCKET, telegramCall } from "@/lib/staff-telegram-qa";
+import { constantTimeSecretMatches, hasRussianProse, registerStaffQaWebhook, staffQaSupabase, STAFF_QA_BUCKET, telegramCall } from "@/lib/staff-telegram-qa";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -69,7 +69,8 @@ async function postReleaseStatus(approval: { report_id: string; commit_sha: stri
   const { data: report } = await staffQaSupabase().from("staff_telegram_qa_reports")
     .select("request_no").eq("id", approval.report_id).maybeSingle();
   const requestLabel = report?.request_no ? `заявка №${report.request_no}` : `заявка ${approval.report_id.slice(0, 8)}`;
-  const text = [`STAFF QA · ${requestLabel}`, `Итог: ${outcome === "published" ? "опубликовано" : "не опубликовано"}.`, `Причина: ${reason}`].join("\n\n");
+  const safeReason = hasRussianProse(reason) ? reason : "Не удалось подтвердить итог автоматически. Требуется проверка в Vercel.";
+  const text = [`STAFF QA · ${requestLabel}`, `Итог: ${outcome === "published" ? "опубликовано" : "не опубликовано"}.`, `Причина: ${safeReason}`].join("\n\n");
   const destinations = [
     { chat_id: env("STAFF_QA_TELEGRAM_CHAT_ID"), message_thread_id: Number(env("STAFF_QA_TELEGRAM_THREAD_ID")), text },
     { chat_id: Number(env("STAFF_QA_TELEGRAM_APPROVER_ID")), text },
@@ -207,7 +208,11 @@ async function processApprovalCallback(callback: NonNullable<Update["callback_qu
     return;
   } catch (error) {
     if (releaseRecordedPublished || (productionId && deploymentConfirmed && !terminalFailure)) return;
-    const reason = (error instanceof Error ? error.message : "Release failed").slice(0, 1800);
+    const errorText = error instanceof Error ? error.message : "";
+    const errorCode = errorText.match(/(?:code|ERROR):\s*([A-Z0-9_-]{2,80})/)?.[1];
+    const reason = errorText.match(/[А-Яа-яЁё]{3}/)
+      ? errorText.slice(0, 1800)
+      : `Публикация не завершена. ${errorCode ? `Код ошибки Vercel: ${errorCode}. ` : ""}Проверьте статус деплоя в Vercel.`;
     try {
       await supabase.rpc("staff_record_telegram_qa_release_state", {
         p_approval_id: id, p_status: "failed", p_error: reason,

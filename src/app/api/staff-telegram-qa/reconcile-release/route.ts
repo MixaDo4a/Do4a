@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { registerStaffQaWebhook, staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
+import { hasRussianProse, registerStaffQaWebhook, staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
     }
 
     if (deployment.readyState === "ERROR" || deployment.readyState === "CANCELED") {
-      const reason = `Production deployment ${deployment.readyState}: ${deployment.errorCode ?? ""} ${deployment.errorMessage ?? ""}`.trim().slice(0, 1000);
+      const reason = `Публикация не завершена: Vercel сообщил статус ${deployment.readyState === "ERROR" ? "ошибка" : "отменено"}.${deployment.errorCode ? ` Код: ${deployment.errorCode}.` : ""} Проверьте подробности деплоя в Vercel.`;
       if (approval.status === "deploying") {
         const { error } = await supabase.rpc("staff_record_telegram_qa_release_state", {
           p_approval_id: approval.id, p_status: "failed", p_error: reason,
@@ -100,8 +100,8 @@ export async function POST(request: Request) {
     try { await registerStaffQaWebhook(requiredEnv("STAFF_QA_PRODUCTION_URL")); }
     catch { webhookRestored = false; }
     const reason = webhookRestored
-      ? `Production deployment is Ready and its alias is assigned. SHA ${approval.commit_sha}.`
-      : `Production deployment is Ready and its alias is assigned (SHA ${approval.commit_sha}), but Telegram webhook could not be restored.`;
+      ? `Деплой готов и привязан к Production. SHA коммита: ${approval.commit_sha}.`
+      : `Деплой готов и привязан к Production (SHA коммита: ${approval.commit_sha}), но вебхук Telegram не удалось переключить. Нужна ручная проверка.`;
     await notifyFinal(approval, "published", reason);
     return NextResponse.json({ ok: true, status: "published", final_notifications: true });
   } catch (error) {
@@ -116,7 +116,8 @@ async function notifyFinal(approval: ApprovalRow, outcome: "published" | "not_pu
     .select("request_no,telegram_chat_id,telegram_thread_id").eq("id", approval.report_id).maybeSingle();
   if (reportError || !report) throw new Error("Could not load the original QA topic");
   const requestLabel = `заявка №${report.request_no}`;
-  const text = [`STAFF QA · ${requestLabel}`, `Итог: ${outcome === "published" ? "опубликовано" : "не опубликовано"}.`, `Причина: ${reason}`].join("\n\n");
+  const safeReason = hasRussianProse(reason) ? reason : "Не удалось подтвердить итог автоматически. Требуется проверка в Vercel.";
+  const text = [`STAFF QA · ${requestLabel}`, `Итог: ${outcome === "published" ? "опубликовано" : "не опубликовано"}.`, `Причина: ${safeReason}`].join("\n\n");
 
   const event = await terminalEvent(approval.id, outcome === "published" ? "published" : "failed");
   if (!event) throw new Error("Terminal release event is missing");

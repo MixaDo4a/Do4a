@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { staffQaSupabase, staffQaWorkerAuthorized } from "@/lib/staff-telegram-qa";
+import { hasRussianProse, staffQaSupabase, staffQaWorkerAuthorized } from "@/lib/staff-telegram-qa";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export async function POST(request: Request, context: { params: Promise<{ questi
   let body: { summary?: string };
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
-  if (!/^[0-9a-f-]{36}$/i.test(questionId) || !body.summary?.trim() || body.summary.length > 4000) {
+  if (!/^[0-9a-f-]{36}$/i.test(questionId) || !body.summary?.trim() || body.summary.length > 4000 || !hasRussianProse(body.summary)) {
     return NextResponse.json({ error: "Invalid resolution" }, { status: 400 });
   }
   const { data, error } = await staffQaSupabase().rpc("staff_resolve_telegram_qa_owner_question", {

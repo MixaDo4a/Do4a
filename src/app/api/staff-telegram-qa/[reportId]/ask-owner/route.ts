@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
+import { hasRussianProse, staffQaSupabase, staffQaWorkerAuthorized, telegramCall } from "@/lib/staff-telegram-qa";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +17,9 @@ export async function POST(request: Request, context: { params: Promise<{ report
   const contextText = body.context?.trim() ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(reportId) || question.length < 6 || question.length > 2500 || contextText.length > 1000) {
     return NextResponse.json({ error: "Invalid owner question" }, { status: 400 });
+  }
+  if (!hasRussianProse(question) || (contextText && !hasRussianProse(contextText))) {
+    return NextResponse.json({ error: "Вопрос и пояснение для владельца должны быть написаны по-русски" }, { status: 400 });
   }
 
   const approverId = Number(process.env.STAFF_QA_TELEGRAM_APPROVER_ID);
@@ -37,7 +40,7 @@ export async function POST(request: Request, context: { params: Promise<{ report
       `Заявка №${row.request_no}`,
       `Вопрос: ${question}`,
       contextText ? `Контекст: ${contextText}` : "",
-      "Нажмите вариант или ответьте текстом на это сообщение. Ответ привяжется к этой заявке.",
+      "Выберите один вариант. «Да, делаем» разрешает только действие, указанное в вопросе. «Нет, не делаем» запрещает это действие. Можно также ответить текстом на это сообщение.",
     ].filter(Boolean);
     const sent = await telegramCall<{ message_id: number }>("sendMessage", {
       chat_id: approverId,
