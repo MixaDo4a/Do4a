@@ -54,6 +54,7 @@ type PayrollRow = {
   advance_amount: number | string; expiration_writeoff_amount: number | string; inventory_loss_amount: number | string;
   product_writeoff_amount: number | string; calculation_snapshot: Record<string, unknown> | null;
 };
+type PayrollAdjustmentRow = { employee_id: string; adjustment_type: string; amount: number | string };
 type PageResult<T> = { data: T[] | null; error: { message: string } | null };
 type StoreDetailRow = StoreRow & { status: string };
 type PlanRow = {
@@ -315,6 +316,20 @@ export default async function DashboardPage({ searchParams }: PageProps) {
       .in("employee_id", employeeIds).eq("payroll_period_id", payrollPeriod.data!.id)
       .range(from, to).returns<PayrollRow[]>())
     : [];
+  const payrollAdjustments = payrollPeriod.data?.id && employeeIds.length
+    ? await fetchPages<PayrollAdjustmentRow>((from, to) => supabase.from("payroll_adjustments")
+      .select("employee_id, adjustment_type, amount")
+      .eq("period_month", periodStart).in("employee_id", employeeIds)
+      .range(from, to).returns<PayrollAdjustmentRow[]>())
+    : [];
+  const productAdjustmentByEmployee = new Map<string, number>();
+  for (const adjustment of payrollAdjustments) {
+    if (adjustment.adjustment_type !== "product") continue;
+    productAdjustmentByEmployee.set(
+      adjustment.employee_id,
+      (productAdjustmentByEmployee.get(adjustment.employee_id) ?? 0) + asNumber(adjustment.amount),
+    );
+  }
   const canReadAcademyLevel = roles.some((role) => ["super_admin", "developer"].includes(role));
   let levels = new Map<string, { level: number | null }>();
   if (canReadAcademyLevel) {
@@ -639,9 +654,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
         mode: academyBreakdown ? "academy" as const : "legacy" as const,
         sales: asNumber(payrollEntry.sales_pay_amount), base: asNumber(payrollEntry.base_salary_amount),
         bonus: asNumber(payrollEntry.plan_bonus_amount) + asNumber(payrollEntry.manual_bonus_amount),
-        advances: asNumber(payrollEntry.advance_amount), deductions: asNumber(payrollEntry.expiration_writeoff_amount) + asNumber(payrollEntry.inventory_loss_amount) + asNumber(payrollEntry.product_writeoff_amount),
+        advances: asNumber(payrollEntry.advance_amount), deductions: asNumber(payrollEntry.expiration_writeoff_amount) + asNumber(payrollEntry.inventory_loss_amount) + asNumber(payrollEntry.product_writeoff_amount) + (productAdjustmentByEmployee.get(employee.id) ?? 0),
         expiration: asNumber(payrollEntry.expiration_writeoff_amount), inventory: asNumber(payrollEntry.inventory_loss_amount),
-        product: asNumber(payrollEntry.product_writeoff_amount),
+        product: asNumber(payrollEntry.product_writeoff_amount) + (productAdjustmentByEmployee.get(employee.id) ?? 0),
         hourly: asNumber(academyBreakdown?.hourlyPay as number | string | null),
         commission: asNumber(academyBreakdown?.commission as number | string | null),
         taskBonus: asNumber(academyBreakdown?.taskBonus as number | string | null),
