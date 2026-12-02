@@ -37,6 +37,7 @@ function hasChecklistFields(formData: FormData) {
   return [...formData.keys()].some(
     (key) =>
       key.startsWith("checklist_title_") ||
+      key.startsWith("checklist_description_") ||
       key.startsWith("checklist_enabled_") ||
       key.startsWith("checklist_padawan_") ||
       key.startsWith("checklist_experienced_"),
@@ -57,8 +58,7 @@ export async function POST(request: NextRequest) {
   const includeChecklist = hasChecklistFields(formData);
   const removeChecklistItemId = value(formData, "checklist_remove_item_id");
   const newChecklistTitle = value(formData, "new_checklist_title");
-  const newPadawanRaw = value(formData, "new_checklist_padawan");
-  const newExperiencedRaw = value(formData, "new_checklist_experienced");
+  const newChecklistDescription = value(formData, "new_checklist_description");
 
   if (!storeId || !city || !name || !status || !STORE_TIME_ZONES.some((zone) => zone.value === timezone)) {
     return NextResponse.redirect(adminUrl(request, "admin-required"), 303);
@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
     const [{ data: template }, { data: item }, { data: existingSetting }] = await Promise.all([
       supabase.from("checklist_templates").select("id").eq("is_active", true).order("version", { ascending: false }).limit(1).maybeSingle<{ id: string }>(),
       supabase.from("checklist_items").select("id, template_id, store_id, checklist_item_weights(employee_status, weight_amount)").eq("id", removeChecklistItemId).maybeSingle<{ id: string; template_id: string; store_id: string | null; checklist_item_weights: { employee_status: string; weight_amount: number }[] }>(),
-      supabase.from("store_checklist_item_settings").select("custom_title, weight_padawan, weight_experienced").eq("store_id", storeId).eq("item_id", removeChecklistItemId).maybeSingle<{ custom_title: string | null; weight_padawan: number; weight_experienced: number }>(),
+      supabase.from("store_checklist_item_settings").select("custom_title, custom_description, weight_padawan, weight_experienced").eq("store_id", storeId).eq("item_id", removeChecklistItemId).maybeSingle<{ custom_title: string | null; custom_description: string | null; weight_padawan: number; weight_experienced: number }>(),
     ]);
     if (!template || !item || item.template_id !== template.id || (item.store_id && item.store_id !== storeId)) {
       return NextResponse.redirect(adminUrl(request, "admin-error", "Пункт не принадлежит чек-листу этого магазина."), 303);
@@ -119,6 +119,7 @@ export async function POST(request: NextRequest) {
       item_id: item.id,
       is_enabled: false,
       custom_title: existingSetting?.custom_title ?? null,
+      custom_description: existingSetting?.custom_description ?? null,
       weight_padawan: existingSetting?.weight_padawan ?? item.checklist_item_weights.find((weight) => weight.employee_status === "padawan")?.weight_amount ?? 0,
       weight_experienced: existingSetting?.weight_experienced ?? item.checklist_item_weights.find((weight) => weight.employee_status === "experienced")?.weight_amount ?? 0,
       created_by: user.id,
@@ -127,34 +128,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.redirect(error ? adminUrl(request, "admin-error", error.message) : adminUrl(request, "checklist-item-removed"), 303);
   }
 
-  if (newChecklistTitle || newPadawanRaw || newExperiencedRaw) {
-    try {
-      const padawan = moneyValue(newPadawanRaw);
-      const experienced = moneyValue(newExperiencedRaw);
-      if (!newChecklistTitle || newChecklistTitle.length > 200 || padawan === null || experienced === null
-        || padawan < 0 || experienced < 0 || padawan > 999999999999.99 || experienced > 999999999999.99) {
-        throw new Error("Invalid checklist item");
-      }
-    } catch {
-      return NextResponse.redirect(adminUrl(request, "admin-error", "Укажите название и стоимость нового пункта для обеих должностей."), 303);
-    }
+  if ((newChecklistTitle || newChecklistDescription) && (!newChecklistTitle || newChecklistTitle.length > 200 || newChecklistDescription.length > 2000)) {
+    return NextResponse.redirect(adminUrl(request, "admin-error", "Укажите название пункта и описание не длиннее 2000 символов."), 303);
   }
 
   const salesSharePercent = salesSharePercentRaw ? moneyValue(salesSharePercentRaw) : null;
   if (salesSharePercent !== null && (salesSharePercent < 0 || salesSharePercent > 100)) {
     return NextResponse.redirect(adminUrl(request, "admin-error", "Процент должен быть от 0 до 100."), 303);
-  }
-
-  if (includeChecklist) {
-    try {
-      for (const [key, raw] of formData.entries()) {
-        if (!key.startsWith("checklist_padawan_") && !key.startsWith("checklist_experienced_")) continue;
-        const amount = moneyValue(String(raw));
-        if (amount !== null && amount < 0) throw new Error("Invalid checklist amount");
-      }
-    } catch {
-      return NextResponse.redirect(adminUrl(request, "admin-error", "Стоимость пункта должна быть неотрицательным числом."), 303);
-    }
   }
 
   const { error: storeError } = await supabase
@@ -191,9 +171,9 @@ export async function POST(request: NextRequest) {
         .returns<{ id: string; checklist_items: { id: string; store_id: string | null; checklist_item_weights: { employee_status: "padawan" | "experienced"; weight_amount: number }[] }[] }[]>(),
       supabase
         .from("store_checklist_item_settings")
-        .select("item_id, is_enabled, custom_title, weight_padawan, weight_experienced")
+        .select("item_id, is_enabled, custom_title, custom_description, weight_padawan, weight_experienced")
         .eq("store_id", storeId)
-        .returns<{ item_id: string; is_enabled: boolean; custom_title: string | null; weight_padawan: number; weight_experienced: number }[]>(),
+        .returns<{ item_id: string; is_enabled: boolean; custom_title: string | null; custom_description: string | null; weight_padawan: number; weight_experienced: number }[]>(),
     ]);
 
     if (templateResult.error) {
@@ -213,9 +193,8 @@ export async function POST(request: NextRequest) {
       const padawanDefault = item.checklist_item_weights.find((weight) => weight.employee_status === "padawan")?.weight_amount ?? 0;
       const experiencedDefault = item.checklist_item_weights.find((weight) => weight.employee_status === "experienced")?.weight_amount ?? 0;
 
-      const padawanRaw = value(formData, `checklist_padawan_${item.id}`);
-      const experiencedRaw = value(formData, `checklist_experienced_${item.id}`);
       const titleRaw = value(formData, `checklist_title_${item.id}`);
+      const descriptionRaw = value(formData, `checklist_description_${item.id}`);
       const enabled = formData.get(`checklist_enabled_${item.id}`) !== null;
 
       return {
@@ -223,8 +202,9 @@ export async function POST(request: NextRequest) {
         item_id: item.id,
         is_enabled: enabled,
         custom_title: titleRaw || null,
-        weight_padawan: padawanRaw ? moneyValue(padawanRaw) ?? padawanDefault : existing?.weight_padawan ?? padawanDefault,
-        weight_experienced: experiencedRaw ? moneyValue(experiencedRaw) ?? experiencedDefault : existing?.weight_experienced ?? experiencedDefault,
+        custom_description: descriptionRaw || null,
+        weight_padawan: existing?.weight_padawan ?? padawanDefault,
+        weight_experienced: existing?.weight_experienced ?? experiencedDefault,
         created_by: user.id,
         updated_by: user.id,
       };
@@ -247,8 +227,9 @@ export async function POST(request: NextRequest) {
       p_store_id: storeId,
       p_template_id: template.id,
       p_title: newChecklistTitle,
-      p_weight_padawan: moneyValue(newPadawanRaw),
-      p_weight_experienced: moneyValue(newExperiencedRaw),
+      p_description: newChecklistDescription,
+      p_weight_padawan: 0,
+      p_weight_experienced: 0,
     });
     if (addError) return NextResponse.redirect(adminUrl(request, "admin-error", addError.message), 303);
     return NextResponse.redirect(adminUrl(request, "checklist-item-added"), 303);

@@ -37,6 +37,7 @@ type StoreChecklistSettingRow = {
   item_id: string;
   is_enabled: boolean;
   custom_title: string | null;
+  custom_description: string | null;
   weight_padawan: number;
   weight_experienced: number;
 };
@@ -104,7 +105,7 @@ export default async function AdminStoresPage({ searchParams }: PageProps) {
     accessibleStoreIds.length > 0
       ? supabase
           .from("store_checklist_item_settings")
-          .select("store_id, item_id, is_enabled, custom_title, weight_padawan, weight_experienced")
+          .select("store_id, item_id, is_enabled, custom_title, custom_description, weight_padawan, weight_experienced")
           .in("store_id", accessibleStoreIds)
           .returns<StoreChecklistSettingRow[]>()
       : Promise.resolve({ data: [] as StoreChecklistSettingRow[], error: null }),
@@ -252,16 +253,9 @@ export default async function AdminStoresPage({ searchParams }: PageProps) {
                           <div className="mt-3 grid max-h-96 gap-3 overflow-y-auto pr-1">
                             {checklistItems.filter((item) => !item.store_id || item.store_id === storeItem.id).map((item) => {
                               const setting = storeSettings.get(item.id);
-                              const experiencedDefault =
-                                item.checklist_item_weights.find((weight) => weight.employee_status === "experienced")
-                                  ?.weight_amount ?? 0;
-                              const padawanDefault =
-                                item.checklist_item_weights.find((weight) => weight.employee_status === "padawan")
-                                  ?.weight_amount ?? 0;
                               const isEnabled = setting ? setting.is_enabled : true;
-                              const padawanValue = setting?.weight_padawan ?? padawanDefault;
-                              const experiencedValue = setting?.weight_experienced ?? experiencedDefault;
                               const titleValue = setting?.custom_title ?? item.title;
+                              const descriptionValue = setting?.custom_description ?? "";
 
                               return (
                                 <fieldset key={item.id} className="rounded-md border border-line p-3">
@@ -292,32 +286,16 @@ export default async function AdminStoresPage({ searchParams }: PageProps) {
                                       name={`checklist_title_${item.id}`}
                                     />
                                   </label>
-
-                                  <div className="mt-3 grid gap-2">
-                                    <label className="grid gap-1 text-sm">
-                                      <span className="text-muted">Падаван, руб.</span>
-                                      <input
-                                        className="h-10 rounded-md border border-line px-3"
-                                        defaultValue={padawanValue}
-                                        min={0}
-                                        name={`checklist_padawan_${item.id}`}
-                                        step="0.01"
-                                        type="number"
-                                      />
-                                    </label>
-
-                                    <label className="grid gap-1 text-sm">
-                                      <span className="text-muted">Бывалый, руб.</span>
-                                      <input
-                                        className="h-10 rounded-md border border-line px-3"
-                                        defaultValue={experiencedValue}
-                                        min={0}
-                                        name={`checklist_experienced_${item.id}`}
-                                        step="0.01"
-                                        type="number"
-                                      />
-                                    </label>
-                                  </div>
+                                  <label className="mt-3 grid gap-1 text-sm">
+                                    <span className="text-muted">Описание: что и как оценивать</span>
+                                    <textarea
+                                      className="min-h-20 rounded-md border border-line px-3 py-2"
+                                      defaultValue={descriptionValue}
+                                      maxLength={2000}
+                                      name={`checklist_description_${item.id}`}
+                                      placeholder="Критерии проверки и ожидаемый результат"
+                                    />
+                                  </label>
                                 </fieldset>
                               );
                             })}
@@ -327,10 +305,7 @@ export default async function AdminStoresPage({ searchParams }: PageProps) {
                           <div className="mt-4 grid gap-2 border-t border-line pt-4">
                             <p className="flex items-center gap-2 font-semibold"><Plus size={16} /> Новый пункт</p>
                             <input className="h-10 rounded-md border border-line px-3" maxLength={200} name="new_checklist_title" placeholder="Название пункта" />
-                            <div className="grid gap-2 sm:grid-cols-2">
-                              <label className="grid gap-1 text-sm"><span className="text-muted">Падаван, руб.</span><input className="h-10 rounded-md border border-line px-3" min={0} name="new_checklist_padawan" step="0.01" type="number" /></label>
-                              <label className="grid gap-1 text-sm"><span className="text-muted">Бывалый, руб.</span><input className="h-10 rounded-md border border-line px-3" min={0} name="new_checklist_experienced" step="0.01" type="number" /></label>
-                            </div>
+                            <textarea className="min-h-20 rounded-md border border-line px-3 py-2" maxLength={2000} name="new_checklist_description" placeholder="Описание: что и как оценивать" />
                           </div>
                         ) : null}
                     </section>

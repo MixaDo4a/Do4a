@@ -20,6 +20,7 @@ type StoreSetting = {
   item_id: string;
   is_enabled: boolean;
   custom_title: string | null;
+  custom_description: string | null;
   weight_padawan: number;
   weight_experienced: number;
 };
@@ -31,10 +32,6 @@ export type ChecklistDraft = {
 };
 
 const statusLabels = { padawan: "Падаван", experienced: "Бывалый" } as const;
-
-function money(value: number) {
-  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(value);
-}
 
 export function ChecklistForm({
   templateId,
@@ -194,13 +191,12 @@ export function ChecklistForm({
         <div className="mt-4 grid gap-3">
           {visibleItems.map((item) => {
             const setting = settingsByItem.get(item.id);
-            const experiencedWeight = setting?.weight_experienced ?? item.checklist_item_weights.find((weight) => weight.employee_status === "experienced")?.weight_amount ?? 0;
-            const padawanWeight = setting?.weight_padawan ?? item.checklist_item_weights.find((weight) => weight.employee_status === "padawan")?.weight_amount ?? 0;
             const score = initialDraft?.payload.scores?.[item.id] ?? 10;
             const comment = initialDraft?.payload.comments?.[item.id] ?? "";
             return (
               <fieldset key={item.id} className="rounded-md border border-line p-3">
-                <div className="flex items-start justify-between gap-3"><legend className="font-medium">{cleanText(setting?.custom_title || item.title, "Пункт чек-листа")}</legend><span className="shrink-0 text-xs text-muted">{money(experiencedWeight)} / {money(padawanWeight)} руб.</span></div>
+                <legend className="font-medium">{cleanText(setting?.custom_title || item.title, "Пункт чек-листа")}</legend>
+                {setting?.custom_description ? <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{setting.custom_description}</p> : null}
                 <div className="mt-3 grid gap-3 sm:grid-cols-[140px_1fr]">
                   <label className="grid gap-1 text-sm"><span className="text-muted">Оценка</span><input className="h-11 rounded-md border border-line px-3 outline-none focus:border-brand" defaultValue={score} inputMode="numeric" max={10} min={1} name={`score_${item.id}`} type="number" /></label>
                   <label className="grid gap-1 text-sm"><span className="text-muted">Комментарий</span><input className="h-11 rounded-md border border-line px-3 outline-none focus:border-brand" defaultValue={comment} name={`comment_${item.id}`} placeholder="Необязательно" /></label>

@@ -12,7 +12,7 @@ type EmployeeRow = { id: string; full_name: string; employee_status: "padawan" |
 type ProfileEmployeeRow = { id: string; employee_id: string | null };
 type ProfileRoleRow = { profile_id: string; roles: RoleRelation };
 type TemplateRow = { id: string; name: string; checklist_items: { id: string; title: string; sort_order: number; store_id: string | null; is_active: boolean; checklist_item_weights: { employee_status: "padawan" | "experienced"; weight_amount: number }[] }[] };
-type StoreSettingRow = { store_id: string; item_id: string; is_enabled: boolean; custom_title: string | null; weight_padawan: number; weight_experienced: number };
+type StoreSettingRow = { store_id: string; item_id: string; is_enabled: boolean; custom_title: string | null; custom_description: string | null; weight_padawan: number; weight_experienced: number };
 
 const messages: Record<string, string> = {
   required: "Выберите магазин, сотрудника и шаблон.",
@@ -40,7 +40,7 @@ export default async function NewChecklistPage({ searchParams }: PageProps) {
     supabase.from("user_roles").select("profile_id, roles(code)").is("revoked_at", null).returns<ProfileRoleRow[]>(),
     supabase.from("checklist_templates").select("id, name, checklist_items(id, title, sort_order, store_id, is_active, checklist_item_weights(employee_status, weight_amount))").eq("is_active", true).order("version", { ascending: false }).limit(1).returns<TemplateRow[]>(),
     accessibleStores.length > 0
-      ? supabase.from("store_checklist_item_settings").select("store_id, item_id, is_enabled, custom_title, weight_padawan, weight_experienced").in("store_id", [...accessibleStoreIds]).returns<StoreSettingRow[]>()
+      ? supabase.from("store_checklist_item_settings").select("store_id, item_id, is_enabled, custom_title, custom_description, weight_padawan, weight_experienced").in("store_id", [...accessibleStoreIds]).returns<StoreSettingRow[]>()
       : Promise.resolve({ data: [] as StoreSettingRow[], error: null }),
   ]);
   if (employeesResult.error) throw new Error(employeesResult.error.message);

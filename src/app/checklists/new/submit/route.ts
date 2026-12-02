@@ -170,13 +170,14 @@ export async function POST(request: NextRequest) {
       .eq("is_active", true),
     supabase
       .from("store_checklist_item_settings")
-      .select("item_id, is_enabled, custom_title, weight_padawan, weight_experienced")
+      .select("item_id, is_enabled, custom_title, custom_description, weight_padawan, weight_experienced")
       .eq("store_id", storeId)
       .returns<
         {
           item_id: string;
           is_enabled: boolean;
           custom_title: string | null;
+          custom_description: string | null;
           weight_padawan: number;
           weight_experienced: number;
         }[]
@@ -195,6 +196,7 @@ export async function POST(request: NextRequest) {
   let rows: {
     item_id: string;
     title_snapshot: string;
+    description_snapshot: string | null;
     score: number;
     weight_amount_snapshot: number;
     result_amount: number;
@@ -239,6 +241,7 @@ export async function POST(request: NextRequest) {
         return {
           item_id: item.id,
           title_snapshot: storeSetting?.custom_title || item.title,
+          description_snapshot: storeSetting?.custom_description || null,
           score,
           weight_amount_snapshot: weightAmount,
           result_amount: resultAmount,
