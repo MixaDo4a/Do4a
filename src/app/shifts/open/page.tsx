@@ -78,10 +78,24 @@ export default async function OpenShiftPage({ searchParams }: PageProps) {
   }));
   const storeIds = new Set(availableStores.map((store) => store.id));
   const filteredEmployees = employees.filter((employee) => employee.primary_store_id ? storeIds.has(employee.primary_store_id) : true);
-  const canOpen = availableStores.length > 0 && filteredEmployees.length > 0;
   const shiftDate = todayIso();
   const managerOnly = roles.includes("manager") && !roles.some((role) => ["store_manager", "super_admin", "developer"].includes(role));
-  const currentEmployee = filteredEmployees.find((employee) => employee.id === currentEmployeeId);
+  const currentEmployee = employees.find((employee) => employee.id === currentEmployeeId);
+  const currentEmployeeCanOpen = currentEmployee
+    ? filteredEmployees.some((employee) => employee.id === currentEmployee.id)
+    : false;
+  const canOpen = availableStores.length > 0 && (managerOnly ? currentEmployeeCanOpen : filteredEmployees.length > 0);
+  const openBlockReason = activeStores.length === 0
+    ? "Для аккаунта нет доступных активных магазинов."
+    : managerOnly && !currentEmployee
+      ? "Для аккаунта не найдена привязка к активному сотруднику. Обратитесь к администратору."
+      : managerOnly && currentEmployee?.primary_store_id && busyStoreIds.has(currentEmployee.primary_store_id)
+        ? "В основном магазине сотрудника уже открыта смена. Повторно открыть её нельзя."
+        : availableStores.length === 0
+          ? "Во всех доступных магазинах уже открыты смены. Повторно открыть смену можно после закрытия текущей."
+          : filteredEmployees.length === 0
+            ? "Для доступных магазинов нет активных сотрудников."
+            : "У сотрудника нет доступного магазина для открытия смены.";
 
   return (
     <main className="app-shell min-h-dvh bg-surface px-4 pb-24 pt-4 text-ink">
@@ -164,7 +178,7 @@ export default async function OpenShiftPage({ searchParams }: PageProps) {
 
           {!canOpen ? (
             <p className="rounded-md bg-white p-3 text-sm text-muted shadow-soft">
-              Для открытия смены нужен активный магазин и активный сотрудник.
+              {openBlockReason}
             </p>
           ) : null}
 
