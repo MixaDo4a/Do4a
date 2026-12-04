@@ -29,6 +29,7 @@ export type StoreMonthlyMetric = {
 };
 type StoreMetric = {
   id: string; name: string; city: string; netRevenue: number; grossRevenue: number; returns: number; receipts: number; itemsSold: number | null; itemsReceipts: number;
+  missingRevenue: number; missingReceipts: number; missingItems: number;
   averageCheck: number | null; checkDepth: number | null; shiftCount: number; erroneousShiftCount: number;
   plannedShifts: number; salesPlan: number | null; planCompletion: number | null;
   averageCheckTarget: number | null; checkDepthTarget: number | null; averageCheckAchieved: boolean; checkDepthAchieved: boolean;
@@ -82,6 +83,7 @@ type Props = DashboardData & {
   vaultBalance: number | null;
   canDepositVault: boolean;
   canWithdrawVault: boolean;
+  autoPlanWarning?: boolean;
   message?: string;
   detail?: string;
 };
@@ -276,7 +278,7 @@ function Bars({ points, period, emptyLabel }: { points: DailyPoint[]; period: st
   </div>;
 }
 
-export function DashboardView({ initialPeriod, periods, initialMainTab, initialStoreTab, stores, storeMetrics, employeeMetrics, missingChecklistEmployees, closedShifts, closedShiftParentCity, openShifts, vaultBalance, canDepositVault, canWithdrawVault, message, detail }: Props) {
+export function DashboardView({ initialPeriod, periods, initialMainTab, initialStoreTab, stores, storeMetrics, employeeMetrics, missingChecklistEmployees, closedShifts, closedShiftParentCity, openShifts, vaultBalance, canDepositVault, canWithdrawVault, autoPlanWarning, message, detail }: Props) {
   const router = useRouter();
   const [city, setCity] = useState("");
   const [storeId, setStoreId] = useState("");
@@ -333,8 +335,10 @@ export function DashboardView({ initialPeriod, periods, initialMainTab, initialS
     const receipts = periodRows.reduce((sum, { store, history }) => sum + (history?.receipts ?? store.receipts), 0);
     const knownItems = periodRows.reduce((sum, { store, history }) => sum + (history?.itemsSold ?? store.itemsSold ?? 0), 0);
     const itemsReceipts = periodRows.reduce((sum, { store, history }) => sum + (history?.receipts ?? store.itemsReceipts), 0);
-    const missingReceiptData = periodRows.some(({ history }) => history && history.missingReceipts > 0);
-    const missingItemData = periodRows.some(({ history }) => history && history.missingItems > 0);
+    const missingReceiptData = periodRows.some(({ store, history }) => (history?.missingReceipts ?? store.missingReceipts) > 0);
+    const missingRevenueData = periodRows.some(({ store, history }) => (history?.missingRevenue ?? store.missingRevenue) > 0);
+    const missingItemData = periodRows.some(({ store, history }) => (history?.missingItems ?? store.missingItems) > 0);
+    const kpiRevenue = periodRows.reduce((sum, { store, history }) => sum + (history ? history.revenue - history.returns : store.netRevenue), 0);
     const checks = filteredStores.reduce((sum, store) => sum + store.checklistCount, 0);
     const checklistScoreTotal = filteredStores.reduce((sum, store) => sum + store.checklistScoreTotal, 0);
     const due = filteredStores.reduce((sum, store) => sum + store.taskDueCount, 0);
@@ -345,9 +349,9 @@ export function DashboardView({ initialPeriod, periods, initialMainTab, initialS
     const payout = employeesInStores.reduce((sum, employee) => sum + (employee.payroll ?? 0), 0);
     const payoutKnown = employeesInStores.some((employee) => employee.payroll !== null);
     return {
-      revenue, receipts, avg: receipts ? revenue / receipts : null,
-      depth: itemsReceipts ? knownItems / itemsReceipts : null,
-      itemsReceipts, missingReceiptData, missingItemData,
+      revenue, receipts, avg: receipts && !missingReceiptData && !missingRevenueData ? kpiRevenue / receipts : null,
+      depth: itemsReceipts && !missingReceiptData && !missingItemData ? knownItems / itemsReceipts : null,
+      itemsReceipts, missingReceiptData, missingRevenueData, missingItemData,
       shifts: filteredStores.reduce((sum, store) => sum + store.shiftCount, 0),
       shiftsUnavailable: hasCashHistory && filteredStores.every((store) => store.shiftCount === 0),
       hasCashHistory,
@@ -397,6 +401,7 @@ export function DashboardView({ initialPeriod, periods, initialMainTab, initialS
         </div>
       </header>
 
+      {autoPlanWarning ? <div role="status" className="shrink-0 rounded-md border border-amber-400/25 bg-amber-950/40 px-3 py-2 text-xs text-amber-100">Не удалось подтвердить автопланы.</div> : null}
       {messageText ? <div role="status" className={`shrink-0 rounded-md border px-3 py-2 text-xs ${isErrorMessage ? "border-red-400/25 bg-red-950/40 text-red-100" : "border-emerald-400/20 bg-emerald-950/25 text-emerald-100"}`}>
         {messageText}{detail && message !== "dashboard-error" && !isErrorMessage ? <span className="ml-2 text-white/50">{detail}</span> : null}
       </div> : null}
@@ -419,8 +424,8 @@ export function DashboardView({ initialPeriod, periods, initialMainTab, initialS
       <section className="grid shrink-0 grid-cols-2 gap-2 md:grid-cols-3 2xl:grid-cols-6">
         <MetricCard label="Выручка" value={rubles(overview.revenue)} hint="Оборот магазина за выбранный период" icon={WalletCards} />
         <MetricCard label="Возвраты" value={rubles(overview.returns)} hint="Сумма возвратов за выбранный период" icon={ArrowUpRight} />
-        <MetricCard label="Средний чек" value={rubles(overview.avg)} hint={`${number.format(overview.receipts)} чеков${overview.missingReceiptData ? " · пропуски = 0" : ""}`} icon={ArrowUpRight} />
-        <MetricCard label="Глубина чека" value={metric(overview.depth)} hint={`${number.format(overview.itemsReceipts)} чеков · товары${overview.missingItemData ? " с пропусками = 0" : ""}`} icon={ListChecks} />
+        <MetricCard label="Средний чек" value={rubles(overview.avg)} hint={overview.missingReceiptData || overview.missingRevenueData ? "Данные неполные" : `${number.format(overview.receipts)} чеков`} icon={ArrowUpRight} />
+        <MetricCard label="Глубина чека" value={metric(overview.depth)} hint={overview.missingReceiptData || overview.missingItemData ? "Данные неполные" : `${number.format(overview.itemsReceipts)} чеков`} icon={ListChecks} />
         <MetricCard label="Закрытые смены" value={overview.shiftsUnavailable ? "—" : number.format(overview.shifts)} hint={overview.shiftsUnavailable ? "История смен не импортирована" : `${number.format(openShifts)} открытых сейчас`} icon={Store} />
         <MetricCard label="Задачи в срок" value={pct(overview.tasksDonePercent)} hint={`${number.format(overview.overdue)} просрочено`} icon={CheckCheck} alert={overview.overdue > 0} />
         <MetricCard label="Чек-листы" value={metric(overview.checklistAvg)} hint={`${number.format(overview.checklistCount)} проверок · средний балл`} icon={ClipboardCheck} />
@@ -594,7 +599,7 @@ function StoreTableRow({ store, allStores, employees, period, expanded, onToggle
       <div className="grid gap-4 md:grid-cols-4">
         <Detail label="Выручка / после возвратов" value={`${rubles(revenue)} / ${rubles(netAfterReturns)}`} />
         <Detail label="Цели среднего чека / глубины" value={`${preciseRubles(store.averageCheckTarget)} / ${metric(store.checkDepthTarget)}`} />
-        <Detail label="Выполнение целей" value={`Средний чек: ${store.averageCheckTarget === null ? "нет цели" : averageCheckAchieved ? "выполнен" : "не выполнен"} · глубина: ${store.checkDepthTarget === null ? "нет цели" : checkDepthAchieved ? "выполнена" : "не выполнена"}`} />
+        <Detail label="Выполнение целей" value={`Средний чек: ${averageCheck === null && store.averageCheckTarget !== null ? "нет данных" : store.averageCheckTarget === null ? "нет цели" : averageCheckAchieved ? "выполнен" : "не выполнен"} · глубина: ${checkDepth === null && store.checkDepthTarget !== null ? "нет данных" : store.checkDepthTarget === null ? "нет цели" : checkDepthAchieved ? "выполнена" : "не выполнена"}`} />
         <Detail label="Задачи выполнены в срок" value={store.taskDueCount ? `${number.format(store.taskOnTime)} из ${number.format(store.taskDueCount)}` : "Нет задач со сроком в этом месяце"} />
         <Detail label="Плановые смены" value={`${store.plannedShifts} запланировано · ${store.shiftCount} закрыто`} />
         <Detail label="Последний пересчёт кассы" value={store.cashUpdatedAt ? new Date(store.cashUpdatedAt).toLocaleString("ru-RU", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Нет данных"} />

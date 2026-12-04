@@ -3,6 +3,7 @@ import { DashboardView, type ClosedShiftDashboardItem, type DashboardData, type 
 import { ChecklistDashboardView } from "@/components/checklist-dashboard-view";
 import { getAccessibleStores, getCurrentEmployeeScope } from "@/lib/auth/stores";
 import { getCurrentRoleCodes, hasAnyRole } from "@/lib/auth/roles";
+import { summarizeDashboardChecks } from "@/lib/payroll/dashboard-check-metrics";
 import { loadAcademyPayLevels } from "@/lib/payroll/academy-level.server";
 import { forecastStorePlan } from "@/lib/store-plan-forecast";
 import { isRetailStoreForMotivation } from "@/lib/store-motivation";
@@ -16,7 +17,7 @@ type Relation<T> = T | T[] | null;
 type StoreRow = { id: string; name: string; city: string; timezone: string | null; workday_start_time: string | null; workday_end_time: string | null };
 type ReportRow = {
   cash_revenue: number | string; card_revenue: number | string; cash_returns: number | string; card_returns: number | string;
-  net_revenue: number | string; receipt_count: number; items_sold_count: number | null;
+  net_revenue: number | string | null; receipt_count: number | null; items_sold_count: number | null;
 };
 type ShiftRow = {
   id: string; store_id: string; shift_date: string; status: string; opened_at: string; closed_at: string | null; is_erroneous: boolean;
@@ -355,8 +356,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     const missingItems = Number(row.missing_item_days || 0);
     const month: StoreMonthlyMetric = {
       period, revenue, returns: asNumber(row.returns_amount), receipts, itemsSold,
-      averageCheck: receipts > 0 ? (revenue - asNumber(row.returns_amount)) / receipts : null,
-      checkDepth: receipts > 0 ? itemsSold / receipts : null,
+      averageCheck: receipts > 0 && !missingRevenue && !missingReceipts ? (revenue - asNumber(row.returns_amount)) / receipts : null,
+      checkDepth: receipts > 0 && row.items_sold_count !== null && !missingReceipts && !missingItems ? itemsSold / receipts : null,
       salesPlan: planByStoreMonth.get(key) ?? null,
       seasonality: row.seasonality_coefficient == null ? null : asNumber(row.seasonality_coefficient),
       activeDays: Number(row.active_days || 0), missingRevenue, missingReceipts, missingItems,
@@ -368,7 +369,6 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   }
   const liveMonthAccumulators = new Map<string, {
     storeId: string; period: string; revenue: number; returns: number; receipts: number; items: number;
-    averageRevenue: number; averageReturns: number; averageReceipts: number;
     knownRevenue: number; knownReceipts: number; knownItems: number; missingRevenue: number; missingReceipts: number;
     missingItems: number; itemReceipts: number; dates: Set<string>;
   }>();
@@ -379,7 +379,6 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     const key = `${shift.store_id}:${period}`;
     const accumulator = liveMonthAccumulators.get(key) ?? {
       storeId: shift.store_id, period, revenue: 0, returns: 0, receipts: 0, items: 0,
-      averageRevenue: 0, averageReturns: 0, averageReceipts: 0,
       knownRevenue: 0, knownReceipts: 0, knownItems: 0, missingRevenue: 0, missingReceipts: 0,
       missingItems: 0, itemReceipts: 0, dates: new Set<string>(),
     };
@@ -399,14 +398,11 @@ export default async function DashboardPage({ searchParams }: PageProps) {
         : null;
     if (gross === null) accumulator.missingRevenue++;
     else { accumulator.revenue += gross; accumulator.knownRevenue++; }
-    accumulator.returns += asNumber(report.cash_returns) + asNumber(report.card_returns);
-    if (report.receipt_count === null) accumulator.missingReceipts++;
+    const returns = asNumber(report.cash_returns) + asNumber(report.card_returns);
+    accumulator.returns += returns;
+    const validReceiptCount = report.receipt_count !== null && !(report.receipt_count === 0 && gross !== null && gross - returns > 0);
+    if (!validReceiptCount) accumulator.missingReceipts++;
     else { accumulator.receipts += Number(report.receipt_count); accumulator.knownReceipts++; }
-    if (gross !== null && report.receipt_count !== null && report.receipt_count > 0) {
-      accumulator.averageRevenue += gross;
-      accumulator.averageReturns += asNumber(report.cash_returns) + asNumber(report.card_returns);
-      accumulator.averageReceipts += Number(report.receipt_count);
-    }
     if (report.items_sold_count === null) accumulator.missingItems++;
     else {
       accumulator.items += Number(report.items_sold_count);
@@ -427,8 +423,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
       returns: row.returns,
       receipts,
       itemsSold,
-      averageCheck: row.averageReceipts > 0 ? (row.averageRevenue - row.averageReturns) / row.averageReceipts : null,
-      checkDepth: row.itemReceipts > 0 ? row.items / row.itemReceipts : null,
+      averageCheck: receipts > 0 && !row.missingRevenue && !row.missingReceipts ? (row.revenue - row.returns) / receipts : null,
+      checkDepth: row.itemReceipts > 0 && !row.missingReceipts && !row.missingItems ? row.items / row.itemReceipts : null,
       salesPlan: planByStoreMonth.get(key) ?? null,
       seasonality: existing?.seasonality ?? null,
       activeDays: row.dates.size,
@@ -458,48 +454,61 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     const generationEnd = new Date(Date.UTC(Number(generationPeriod.slice(0, 4)), Number(generationPeriod.slice(5, 7)), 0)).toISOString().slice(0, 10);
     const existingPlans = generationPeriod === period ? planByStore : nextPlanByStore;
     for (const store of storeDetails) {
-    if (!isRetailStoreForMotivation(store.name) || existingPlans.has(store.id)) continue;
-    const observations = [...(historyByStore.get(store.id)?.values() ?? [])].map((row) => ({
-      period: row.period,
-      revenue: row.revenue,
-      returns: row.returns,
-      receipts: row.receipts,
-      itemsSold: row.itemsSold,
-      activeDays: row.activeDays,
-      missingRevenue: row.missingRevenue,
-      missingReceipts: row.missingReceipts,
-      missingItems: row.missingItems,
-    }));
-    const completedObservations = observations.filter((row) => row.period < currentMonth);
-    const forecast = forecastStorePlan(store.name, generationPeriod, completedObservations);
-    if (forecast.sales === null) continue;
-    const generated = {
-      store_id: store.id,
-      period_start: generationStart,
-      period_end: generationEnd,
-      sales_plan_amount: forecast.sales,
-      average_check_target: forecast.averageCheck,
-      check_depth_target: forecast.checkDepth,
-      is_auto_generated: true,
-      updated_by: user.id,
-    };
-    generatedPlans.push(generated);
-    const generatedPlan: PlanRow = {
-      store_id: store.id,
-      sales_plan_amount: forecast.sales,
-      average_check_target: forecast.averageCheck,
-      check_depth_target: forecast.checkDepth,
-      is_auto_generated: true,
-    };
-    existingPlans.set(store.id, generatedPlan);
-    planByStoreMonth.set(`${store.id}:${generationPeriod}`, forecast.sales);
-    if (generationPeriod === period) planByStore.set(store.id, generatedPlan);
+      if (!isRetailStoreForMotivation(store.name) || existingPlans.has(store.id)) continue;
+      const observations = [...(historyByStore.get(store.id)?.values() ?? [])].map((row) => ({
+        period: row.period,
+        revenue: row.revenue,
+        returns: row.returns,
+        receipts: row.receipts,
+        itemsSold: row.itemsSold,
+        activeDays: row.activeDays,
+        missingRevenue: row.missingRevenue,
+        missingReceipts: row.missingReceipts,
+        missingItems: row.missingItems,
+      }));
+      const completedObservations = observations.filter((row) => row.period < currentMonth);
+      const forecast = forecastStorePlan(store.name, generationPeriod, completedObservations);
+      if (forecast.sales === null) continue;
+      const generated = {
+        store_id: store.id,
+        period_start: generationStart,
+        period_end: generationEnd,
+        sales_plan_amount: forecast.sales,
+        average_check_target: forecast.averageCheck,
+        check_depth_target: forecast.checkDepth,
+        is_auto_generated: true,
+        updated_by: user.id,
+      };
+      generatedPlans.push(generated);
     }
   }
+  let autoPlanWarning = false;
   if (generatedPlans.length) {
-    const { error } = await supabase.from("store_sales_plans")
-      .upsert(generatedPlans, { onConflict: "store_id,period_start,period_end" });
-    if (error) throw new Error(`Не удалось сохранить автоматические планы: ${error.message}`);
+    try {
+      const { error } = await supabase.from("store_sales_plans")
+        .upsert(generatedPlans, { onConflict: "store_id,period_start,period_end", ignoreDuplicates: true });
+      if (error) throw new Error(`Не удалось сохранить автоматические планы: ${error.message}`);
+      // A concurrent manual insert may have won; render only rows actually stored.
+      const expectedKeys = new Set(generatedPlans.map((plan) => `${plan.store_id}:${plan.period_start}:${plan.period_end}`));
+      const { data: savedPlans, error: savedPlansError } = await supabase.from("store_sales_plans")
+        .select("store_id, period_start, period_end, sales_plan_amount, average_check_target, check_depth_target, is_auto_generated")
+        .in("store_id", [...new Set(generatedPlans.map((plan) => plan.store_id))])
+        .in("period_start", [...new Set(generatedPlans.map((plan) => plan.period_start))])
+        .returns<Array<PlanRow & { period_start: string; period_end: string }>>();
+      if (savedPlansError) throw new Error(savedPlansError.message);
+      for (const plan of savedPlans ?? []) {
+        if (!expectedKeys.has(`${plan.store_id}:${plan.period_start}:${plan.period_end}`)) continue;
+        const month = plan.period_start.slice(0, 7);
+        const amount = asNumber(plan.sales_plan_amount);
+        planByStoreMonth.set(`${plan.store_id}:${month}`, amount);
+        const history = historyByStore.get(plan.store_id)?.get(month);
+        if (history) history.salesPlan = amount;
+        if (plan.period_start === periodStart && plan.period_end === periodEnd) planByStore.set(plan.store_id, plan);
+      }
+    } catch {
+      // Keep the dashboard usable and leave unconfirmed plans absent.
+      autoPlanWarning = true;
+    }
   }
 
   const taskAssignmentsByEmployee = new Map<string, TaskRow[]>();
@@ -523,14 +532,15 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   const storeMetrics: DashboardData["storeMetrics"] = storeDetails.map((store) => {
     const rows = relevantShiftRows.filter((shift) => shift.store_id === store.id);
     const validShifts = rows.filter((shift) => !shift.is_erroneous && shift.status === "closed");
-    const reports = validShifts.map((shift) => one(shift.shift_closing_reports)).filter((row): row is ReportRow => Boolean(row));
+    const shiftReports = validShifts.map((shift) => one(shift.shift_closing_reports));
+    const checkMetrics = summarizeDashboardChecks(shiftReports);
+    const reports = shiftReports.filter((row): row is ReportRow => Boolean(row));
     const appNet = reports.reduce((sum, row) => sum + asNumber(row.net_revenue), 0);
     const appGross = reports.reduce((sum, row) => sum + asNumber(row.cash_revenue) + asNumber(row.card_revenue), 0);
     const appReturns = reports.reduce((sum, row) => sum + asNumber(row.cash_returns) + asNumber(row.card_returns), 0);
-    const appReceipts = reports.reduce((sum, row) => sum + Number(row.receipt_count || 0), 0);
-    const reportsWithItems = reports.filter((row) => row.items_sold_count !== null);
-    const appItems = reportsWithItems.length ? reportsWithItems.reduce((sum, row) => sum + Number(row.items_sold_count), 0) : null;
-    const itemsReceipts = reportsWithItems.reduce((sum, row) => sum + Number(row.receipt_count || 0), 0);
+    const appReceipts = checkMetrics.receipts;
+    const appItems = checkMetrics.items;
+    const itemsReceipts = checkMetrics.receipts;
     const historicalMonth = historyByStore.get(store.id)?.get(period);
     const historicalDays = dailyHistoryByStore.get(store.id) ?? [];
     const hasHistoricalMonth = period !== currentMonth && historicalMonth?.source === "cash-sheet";
@@ -547,8 +557,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     });
     const checks = checklistRows.filter((row) => row.store_id === store.id);
     const plan = planByStore.get(store.id) ?? null;
-    const averageCheck = hasHistoricalMonth ? historicalMonth.averageCheck : receipts ? net / receipts : null;
-    const checkDepth = hasHistoricalMonth ? historicalMonth.checkDepth : comparableItemsReceipts && items !== null ? items / comparableItemsReceipts : null;
+    const averageCheck = hasHistoricalMonth ? historicalMonth.averageCheck : checkMetrics.averageCheck;
+    const checkDepth = hasHistoricalMonth ? historicalMonth.checkDepth : checkMetrics.checkDepth;
     const salesByDay = new Map<string, number>();
     for (const shift of validShifts) {
       const report = one(shift.shift_closing_reports);
@@ -562,6 +572,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
       id: store.id, name: store.name, city: store.city,
       netRevenue: net, grossRevenue: gross, returns, receipts, itemsSold: items, itemsReceipts: comparableItemsReceipts, averageCheck,
       checkDepth,
+      missingRevenue: hasHistoricalMonth ? historicalMonth.missingRevenue : checkMetrics.missingRevenue,
+      missingReceipts: hasHistoricalMonth ? historicalMonth.missingReceipts : checkMetrics.missingReceipts,
+      missingItems: hasHistoricalMonth ? historicalMonth.missingItems : checkMetrics.missingItems,
       shiftCount: importedDays ? historicalDays.reduce((sum, day) => sum + Number(day.nonzero_turnover_shifts || 0), 0) : validShifts.length, erroneousShiftCount: rows.filter((shift) => shift.is_erroneous).length,
       plannedShifts: scheduleRows.filter((row) => row.store_id === store.id && ["planned", "planned_secondary"].includes(row.status)).length,
       salesPlan: plan ? asNumber(plan.sales_plan_amount) : null,
@@ -598,30 +611,25 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     const assignedTasks = taskAssignmentsByEmployee.get(employee.id) ?? [];
     const checks = checklistRows.filter((row) => row.employee_id === employee.id);
     const checkedHours = participations.reduce((sum, row) => sum + (row.hours ?? 0), 0);
-    const participationsWithItems = participations.filter(({ report }) => report.items_sold_count !== null);
-    const receipts = participations.reduce((sum, row) => sum + row.report.receipt_count, 0);
+    const checkMetrics = summarizeDashboardChecks(participations.map(({ report }) => report));
+    const receipts = checkMetrics.receipts;
     const net = participations.reduce((sum, row) => sum + asNumber(row.report.net_revenue), 0);
     const byStore = Object.fromEntries([...employee.stores].map((storeId) => {
       const storeParticipations = participations.filter((row) => row.shift.store_id === storeId);
       const storeTasks = assignedTasks.filter((task) => task.store_id === storeId);
       const storeChecks = checklistRows.filter((row) => row.employee_id === employee.id && row.store_id === storeId);
-      const storeReceipts = storeParticipations.reduce((sum, row) => sum + row.report.receipt_count, 0);
-      const storeParticipationsWithItems = storeParticipations.filter(({ report }) => report.items_sold_count !== null);
-      const storeItems = storeParticipationsWithItems.length
-        ? storeParticipationsWithItems.reduce((sum, row) => sum + Number(row.report.items_sold_count), 0)
-        : null;
-      const storeItemsReceipts = storeParticipationsWithItems.reduce((sum, row) => sum + Number(row.report.receipt_count || 0), 0);
+      const storeChecksMetrics = summarizeDashboardChecks(storeParticipations.map(({ report }) => report));
       return [storeId, {
         shiftCount: new Set(storeParticipations.map((row) => row.shift.id)).size,
         confirmedHours: storeParticipations.reduce((sum, row) => sum + (row.hours ?? 0), 0),
         netRevenue: storeParticipations.reduce((sum, row) => sum + asNumber(row.report.net_revenue), 0),
         grossRevenue: storeParticipations.reduce((sum, row) => sum + asNumber(row.report.cash_revenue) + asNumber(row.report.card_revenue), 0),
         returns: storeParticipations.reduce((sum, row) => sum + asNumber(row.report.cash_returns) + asNumber(row.report.card_returns), 0),
-        receipts: storeReceipts,
-        itemsSold: storeItems,
-        itemsReceipts: storeItemsReceipts,
-        averageCheck: storeReceipts ? storeParticipations.reduce((sum, row) => sum + asNumber(row.report.net_revenue), 0) / storeReceipts : null,
-        checkDepth: storeItemsReceipts && storeItems !== null ? storeItems / storeItemsReceipts : null,
+        receipts: storeChecksMetrics.receipts,
+        itemsSold: storeChecksMetrics.items,
+        itemsReceipts: storeChecksMetrics.receipts,
+        averageCheck: storeChecksMetrics.averageCheck,
+        checkDepth: storeChecksMetrics.checkDepth,
         taskDueCount: storeTasks.filter((task) => ["done", "overdue"].includes(task.status)).length,
         taskDone: storeTasks.filter((task) => task.status === "done").length,
         taskOnTime: storeTasks.filter((task) => task.status === "done" && task.completed_at && new Date(task.completed_at) <= new Date(task.due_at!)).length,
@@ -643,8 +651,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
       grossParticipationRevenue: participations.reduce((sum, row) => sum + asNumber(row.report.cash_revenue) + asNumber(row.report.card_revenue), 0),
       returns: participations.reduce((sum, row) => sum + asNumber(row.report.cash_returns) + asNumber(row.report.card_returns), 0),
       receipts,
-      itemsSold: participationsWithItems.length ? participationsWithItems.reduce((sum, row) => sum + Number(row.report.items_sold_count), 0) : null,
-      averageCheck: receipts ? net / receipts : null,
+      itemsSold: checkMetrics.items,
+      averageCheck: checkMetrics.averageCheck,
       taskDueCount: assignedTasks.filter((task) => ["done", "overdue"].includes(task.status)).length, taskDone: assignedTasks.filter((task) => task.status === "done").length,
       taskOnTime: assignedTasks.filter((task) => task.status === "done" && task.completed_at && new Date(task.completed_at) <= new Date(task.due_at!)).length,
       checklistCount: checks.length,
@@ -712,6 +720,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     vaultBalance={vaultBalance}
     canDepositVault={canDepositVault}
     canWithdrawVault={canWithdrawVault}
+    autoPlanWarning={autoPlanWarning}
     message={params.message}
     detail={params.detail}
   />;
