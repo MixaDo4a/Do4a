@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { DashboardView, type ClosedShiftDashboardItem, type DashboardData, type StoreMonthlyMetric } from "@/components/dashboard-view";
 import { ChecklistDashboardView } from "@/components/checklist-dashboard-view";
+import { groupDashboardRows, indexDashboardParticipants } from "@/lib/dashboard-row-indexes";
 import { getAccessibleStores, getCurrentEmployeeScope } from "@/lib/auth/stores";
 import { getCurrentRoleCodes, hasAnyRole } from "@/lib/auth/roles";
 import { summarizeDashboardChecks } from "@/lib/payroll/dashboard-check-metrics";
@@ -511,6 +512,27 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     }
   }
 
+  const shiftsByStore = groupDashboardRows(relevantShiftRows, (shift) => shift.store_id);
+  const closedShifts = relevantShiftRows.filter((shift) => !shift.is_erroneous && shift.status === "closed");
+  const closedByStore = groupDashboardRows(closedShifts, (shift) => shift.store_id);
+  const tasksByStore = groupDashboardRows(taskRows, (task) => task.store_id);
+  const checklistsByStore = groupDashboardRows(checklistRows, (row) => row.store_id);
+  const checklistsByEmployee = groupDashboardRows(checklistRows, (row) => row.employee_id);
+  const schedulesByStore = groupDashboardRows(scheduleRows, (row) => row.store_id);
+  const reportedShifts = closedShifts.flatMap((shift) => {
+    const report = one(shift.shift_closing_reports);
+    return report ? [{ shift, report }] : [];
+  });
+  const employeeParticipations = indexDashboardParticipants(
+    reportedShifts,
+    ({ shift }) => shift.shift_participants,
+    (participant) => participant.employee_id,
+    ({ shift, report }, participant) => {
+      const time = one(participant.shift_work_times);
+      return { shift, report, hours: time?.confirmed_at ? asNumber(time.paid_hours) : null };
+    },
+  );
+
   const taskAssignmentsByEmployee = new Map<string, TaskRow[]>();
   for (const task of taskRows) {
     if (!task.due_at || task.status === "cancelled") continue;
@@ -520,7 +542,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     if (!dueLocalDate || dueLocalDate < periodStart || dueLocalDate > periodEnd) continue;
     const creditedEmployeeIds = task.assignee_employee_id
       ? [task.assignee_employee_id]
-      : [...new Set(relevantShiftRows.filter((shift) => shift.store_id === task.store_id && !shift.is_erroneous && shift.status === "closed" && createdLocalDate && shift.shift_date >= createdLocalDate && shift.shift_date <= dueLocalDate)
+      : [...new Set((closedByStore.get(task.store_id) ?? []).filter((shift) => createdLocalDate && shift.shift_date >= createdLocalDate && shift.shift_date <= dueLocalDate)
         .flatMap((shift) => shift.shift_participants.map((participant) => participant.employee_id)))];
     for (const employeeId of creditedEmployeeIds) {
       const assigned = taskAssignmentsByEmployee.get(employeeId) ?? [];
@@ -530,8 +552,8 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   }
 
   const storeMetrics: DashboardData["storeMetrics"] = storeDetails.map((store) => {
-    const rows = relevantShiftRows.filter((shift) => shift.store_id === store.id);
-    const validShifts = rows.filter((shift) => !shift.is_erroneous && shift.status === "closed");
+    const rows = shiftsByStore.get(store.id) ?? [];
+    const validShifts = closedByStore.get(store.id) ?? [];
     const shiftReports = validShifts.map((shift) => one(shift.shift_closing_reports));
     const checkMetrics = summarizeDashboardChecks(shiftReports);
     const reports = shiftReports.filter((row): row is ReportRow => Boolean(row));
@@ -550,12 +572,12 @@ export default async function DashboardPage({ searchParams }: PageProps) {
     const items = hasHistoricalMonth ? historicalMonth.itemsSold : appItems;
     const net = hasHistoricalMonth ? gross - returns : appNet;
     const comparableItemsReceipts = hasHistoricalMonth ? receipts : itemsReceipts;
-    const storeTasks = taskRows.filter((task) => task.store_id === store.id);
+    const storeTasks = tasksByStore.get(store.id) ?? [];
     const dueTasks = storeTasks.filter((task) => {
       const dueLocalDate = localDateAt(task.due_at, store.timezone ?? "Asia/Vladivostok");
       return dueLocalDate && dueLocalDate >= periodStart && dueLocalDate <= periodEnd && ["done", "overdue"].includes(task.status);
     });
-    const checks = checklistRows.filter((row) => row.store_id === store.id);
+    const checks = checklistsByStore.get(store.id) ?? [];
     const plan = planByStore.get(store.id) ?? null;
     const averageCheck = hasHistoricalMonth ? historicalMonth.averageCheck : checkMetrics.averageCheck;
     const checkDepth = hasHistoricalMonth ? historicalMonth.checkDepth : checkMetrics.checkDepth;
@@ -576,7 +598,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
       missingReceipts: hasHistoricalMonth ? historicalMonth.missingReceipts : checkMetrics.missingReceipts,
       missingItems: hasHistoricalMonth ? historicalMonth.missingItems : checkMetrics.missingItems,
       shiftCount: importedDays ? historicalDays.reduce((sum, day) => sum + Number(day.nonzero_turnover_shifts || 0), 0) : validShifts.length, erroneousShiftCount: rows.filter((shift) => shift.is_erroneous).length,
-      plannedShifts: scheduleRows.filter((row) => row.store_id === store.id && ["planned", "planned_secondary"].includes(row.status)).length,
+      plannedShifts: (schedulesByStore.get(store.id) ?? []).filter((row) => ["planned", "planned_secondary"].includes(row.status)).length,
       salesPlan: plan ? asNumber(plan.sales_plan_amount) : null,
       planCompletion: plan && asNumber(plan.sales_plan_amount) > 0 ? net / asNumber(plan.sales_plan_amount) * 100 : null,
       averageCheckTarget: plan?.average_check_target == null ? null : asNumber(plan.average_check_target),
@@ -600,24 +622,20 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   });
 
   const employeeMetrics: DashboardData["employeeMetrics"] = [...employeeMap.values()].map((employee) => {
-    const participations = relevantShiftRows.flatMap((shift) => {
-      const participant = shift.shift_participants.find((person) => person.employee_id === employee.id);
-      if (!participant || shift.is_erroneous || shift.status !== "closed") return [];
-      const report = one(shift.shift_closing_reports);
-      if (!report) return [];
-      const time = one(participant.shift_work_times);
-      return [{ shift, participant, report, hours: time?.confirmed_at ? asNumber(time.paid_hours) : null }];
-    });
+    const participations = employeeParticipations.get(employee.id) ?? [];
     const assignedTasks = taskAssignmentsByEmployee.get(employee.id) ?? [];
-    const checks = checklistRows.filter((row) => row.employee_id === employee.id);
+    const checks = checklistsByEmployee.get(employee.id) ?? [];
+    const participationsByStore = groupDashboardRows(participations, (row) => row.shift.store_id);
+    const employeeTasksByStore = groupDashboardRows(assignedTasks, (task) => task.store_id);
+    const employeeChecksByStore = groupDashboardRows(checks, (row) => row.store_id);
     const checkedHours = participations.reduce((sum, row) => sum + (row.hours ?? 0), 0);
     const checkMetrics = summarizeDashboardChecks(participations.map(({ report }) => report));
     const receipts = checkMetrics.receipts;
     const net = participations.reduce((sum, row) => sum + asNumber(row.report.net_revenue), 0);
     const byStore = Object.fromEntries([...employee.stores].map((storeId) => {
-      const storeParticipations = participations.filter((row) => row.shift.store_id === storeId);
-      const storeTasks = assignedTasks.filter((task) => task.store_id === storeId);
-      const storeChecks = checklistRows.filter((row) => row.employee_id === employee.id && row.store_id === storeId);
+      const storeParticipations = participationsByStore.get(storeId) ?? [];
+      const storeTasks = employeeTasksByStore.get(storeId) ?? [];
+      const storeChecks = employeeChecksByStore.get(storeId) ?? [];
       const storeChecksMetrics = summarizeDashboardChecks(storeParticipations.map(({ report }) => report));
       return [storeId, {
         shiftCount: new Set(storeParticipations.map((row) => row.shift.id)).size,
