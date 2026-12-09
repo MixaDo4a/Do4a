@@ -372,6 +372,7 @@ export default async function PayrollPage({ searchParams }: PageProps) {
               const adjustmentTotals = adjustmentTotalsByEmployee.get(entry.employee_id) ?? emptyAdjustmentTotals();
               const displayedPayout = Number(entry.total_payout_amount) - adjustmentTotals.advance;
               const academy = academyBreakdown(entry.calculation_snapshot);
+              const usesAcademy = Boolean(academy) || entry.calculation_snapshot?.calculation_mode === "academy";
 
               return (
               <Link
@@ -392,7 +393,7 @@ export default async function PayrollPage({ searchParams }: PageProps) {
                 <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
                   <span>Продажи: {money(entry.sales_pay_amount)}</span>
                   <span>План и премии: {money(entry.plan_bonus_amount)}</span>
-                  <span>Оклад за смену: {money(entry.checklist_salary_per_shift)}</span>
+                  {!usesAcademy ? <span>Оклад за смену: {money(entry.checklist_salary_per_shift)}</span> : null}
                   <span>Оклад: {money(entry.base_salary_amount)}</span>
                   {academy ? <span className="sm:col-span-2 text-muted">Академия LVL{academy.level}: {academy.paidHours.toLocaleString("ru-RU")} ч · часовая часть {money(academy.hourlyPay)} · комиссия {money(academy.commission)} · задачи {money(academy.taskBonus)} · чек-лист {money(academy.checklistBonus)} · KPI {money(academy.commercialKpiBonus)} · конкурс {money(academy.contestBonus)} · наставничество {money(academy.mentorshipPackage)} · работа сети {money(academy.networkPackage)}</span> : null}
                   <span>Премии: +{money(adjustmentTotals.bonus)}</span>
@@ -469,10 +470,10 @@ export default async function PayrollPage({ searchParams }: PageProps) {
                 <h3 className="font-semibold">Оклад и план</h3>
                 <div className="mt-2 grid gap-2 text-sm">
                   <p className="flex justify-between border-b border-line pb-2"><span>Оклад за смены</span><span className="font-semibold">+{money(selectedEntry.base_salary_amount)}</span></p>
-                  <p className="flex justify-between border-b border-line pb-2"><span>Ставка за смену</span><span>{money(selectedEntry.checklist_salary_per_shift)}</span></p>
+                  {!academyBreakdown(selectedEntry.calculation_snapshot) && selectedEntry.calculation_snapshot?.calculation_mode !== "academy" ? <p className="flex justify-between border-b border-line pb-2"><span>Ставка за смену</span><span>{money(selectedEntry.checklist_salary_per_shift)}</span></p> : null}
                   <p className="flex justify-between border-b border-line pb-2"><span>Бонус за выполнение плана</span><span className="font-semibold">+{money(selectedEntry.plan_bonus_amount)}</span></p>
                 </div>
-                {(checklistDetails ?? []).length > 0 ? <div className="mt-2 grid gap-2 text-sm">{(checklistDetails ?? []).map((row) => <p key={row.id} className="flex justify-between border-b border-line pb-2"><span>{row.submitted_at.slice(0, 10)} · {row.stores?.name ?? "Магазин"} · чек-лист {Number(row.average_score).toFixed(2)}</span><span>Ставка {money(row.salary_per_shift_amount)}</span></p>)}</div> : null}
+                {!academyBreakdown(selectedEntry.calculation_snapshot) && selectedEntry.calculation_snapshot?.calculation_mode !== "academy" && (checklistDetails ?? []).length > 0 ? <div className="mt-2 grid gap-2 text-sm">{(checklistDetails ?? []).map((row) => <p key={row.id} className="flex justify-between border-b border-line pb-2"><span>{row.submitted_at.slice(0, 10)} · {row.stores?.name ?? "Магазин"} · чек-лист {Number(row.average_score).toFixed(2)}</span><span>Ставка {money(row.salary_per_shift_amount)}</span></p>)}</div> : null}
               </div>
 
               <div>

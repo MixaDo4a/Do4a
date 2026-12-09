@@ -155,6 +155,7 @@ export default async function PayrollStatementPage({ searchParams }: PageProps) 
     .filter((row) => row.adjustment_type === "advance")
     .reduce((sum, row) => sum + Number(row.amount), 0);
   const academy = academyBreakdown(entry.calculation_snapshot);
+  const usesAcademy = Boolean(academy) || entry.calculation_snapshot?.calculation_mode === "academy";
 
   return (
     <main className="app-shell min-h-dvh bg-surface px-4 pb-24 pt-4 text-ink">
@@ -198,7 +199,7 @@ export default async function PayrollStatementPage({ searchParams }: PageProps) 
               <h2 className="font-semibold">Оклад и план</h2>
               <div className="mt-2 grid gap-2 text-sm">
                 <p className="flex justify-between border-b border-line pb-2"><span>Оклад за смены</span><span className="font-semibold">+{money(entry.base_salary_amount)}</span></p>
-                <p className="flex justify-between border-b border-line pb-2"><span>Ставка за смену</span><span>{money(entry.checklist_salary_per_shift)}</span></p>
+                {!usesAcademy ? <p className="flex justify-between border-b border-line pb-2"><span>Ставка за смену</span><span>{money(entry.checklist_salary_per_shift)}</span></p> : null}
                 <p className="flex justify-between border-b border-line pb-2"><span>План и премии</span><span className="font-semibold">+{money(entry.plan_bonus_amount)}</span></p>
               </div>
               {academy ? <div className="mt-4">
@@ -215,7 +216,7 @@ export default async function PayrollStatementPage({ searchParams }: PageProps) 
                   <p className="flex justify-between border-b border-line pb-2"><span>Работа сети</span><span>+{money(academy.networkPackage)}</span></p>
                 </div>
               </div> : null}
-              {(checklistDetails ?? []).length > 0 ? <div className="mt-2 grid gap-2 text-sm">{(checklistDetails ?? []).map((row) => <p key={row.id} className="flex justify-between border-b border-line pb-2"><span>{row.submitted_at.slice(0, 10)} · {row.stores?.name ?? "Магазин"} · чек-лист {Number(row.average_score).toFixed(2)}</span><span>Ставка {money(row.salary_per_shift_amount)}</span></p>)}</div> : null}
+              {!usesAcademy && (checklistDetails ?? []).length > 0 ? <div className="mt-2 grid gap-2 text-sm">{(checklistDetails ?? []).map((row) => <p key={row.id} className="flex justify-between border-b border-line pb-2"><span>{row.submitted_at.slice(0, 10)} · {row.stores?.name ?? "Магазин"} · чек-лист {Number(row.average_score).toFixed(2)}</span><span>Ставка {money(row.salary_per_shift_amount)}</span></p>)}</div> : null}
             </div>
 
             <div>

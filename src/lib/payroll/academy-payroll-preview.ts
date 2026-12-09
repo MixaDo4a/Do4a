@@ -163,6 +163,10 @@ function averageScoresByStore(scores: PreviewChecklistScore[]): Record<string, n
   return Object.fromEntries([...sums].map(([storeId, value]) => [storeId, value.total / value.count]));
 }
 
+function checklistHourlyCoefficient(averageScore: number | undefined) {
+  return averageScore === undefined || averageScore >= 9 ? 1 : averageScore / 10;
+}
+
 function creditedTaskEmployees(
   task: PreviewTask,
   employees: Pick<PreviewEmployee, "id" | "shifts">[],
@@ -315,13 +319,13 @@ export function calculateAcademyPayrollPreview(
 
     const qualityByStore = averageScoresByStore(employee.checklistScores);
     const hourlyPay = employee.shifts.reduce((sum, shift) => {
-      const qualityCoefficient = qualityByStore[shift.storeId] === undefined ? 1 : qualityByStore[shift.storeId] / 10;
+      const qualityCoefficient = checklistHourlyCoefficient(qualityByStore[shift.storeId]);
       return sum + hoursForShift(shift) * rate.hourlyRate * qualityCoefficient;
     }, 0);
 
     const shiftPayByStore: Record<string, number> = {};
     for (const shift of employee.shifts) {
-      const qualityCoefficient = qualityByStore[shift.storeId] === undefined ? 1 : qualityByStore[shift.storeId] / 10;
+      const qualityCoefficient = checklistHourlyCoefficient(qualityByStore[shift.storeId]);
       shiftPayByStore[shift.storeId] = (shiftPayByStore[shift.storeId] ?? 0) + hoursForShift(shift) * rate.hourlyRate * qualityCoefficient;
     }
 
@@ -383,7 +387,7 @@ export function calculateAcademyPayrollPreview(
       eligibleTaskCount: taskKpiCounts.total,
       checklistBonus,
       checklistMissing,
-      checklistQualityByStore: Object.fromEntries(Object.entries(qualityByStore).map(([storeId, score]) => [storeId, roundMoney(score / 10)])),
+      checklistQualityByStore: Object.fromEntries(Object.entries(qualityByStore).map(([storeId, score]) => [storeId, roundMoney(checklistHourlyCoefficient(score))])),
       commercialKpiBonus: roundMoney(commercialKpiBonus),
       contestBonus: roundMoney(contestBonus),
       acceptedPackages: roundMoney(acceptedPackages),

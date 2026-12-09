@@ -11,7 +11,6 @@ import {
   type PreviewStore,
   type PreviewTask,
 } from "@/lib/payroll/academy-payroll-preview";
-import { resolveCityPayrollMode } from "@/lib/payroll/city-payroll-mode";
 import { isRetailStoreForMotivation } from "@/lib/store-motivation";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/service-role";
 
@@ -66,7 +65,6 @@ type EntryRow = {
 };
 type PriorPayrollPeriod = { id: string; period_month: string };
 type PriorPayrollEntry = { payroll_period_id: string; employee_id: string; total_payout_amount: number | string };
-type ModeRow = { city: string; effective_from: string; calculation_mode: "legacy" | "academy"; created_at: string };
 type PaidPackageRow = { employee_id: string; amount: number | string; package_type: "mentorship" };
 
 function one<T>(value: Relation<T>): T | null {
@@ -115,15 +113,6 @@ async function fetchPages<T>(
   }
 }
 
-function shiftIsCountedByLegacyFormula(shift: ShiftRow, metric: MetricRow): boolean {
-  const report = one(shift.shift_closing_reports);
-  return amount(metric.gross_revenue) > 0
-    || metric.receipt_count > 0
-    || amount(metric.items_sold_count) > 0
-    || amount(report?.cash_returns) > 0
-    || amount(report?.card_returns) > 0;
-}
-
 function networkStoreName(name: string): boolean {
   const normalized = name.trim().toLocaleLowerCase("ru-RU");
   return normalized === "urban" || normalized === "урбан" || normalized === "наутилус" || normalized === "nautilus";
@@ -137,13 +126,12 @@ export async function applyAcademyPayrollToCalculatedRows(
   if (!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(periodMonth)) throw new Error("Payroll month must be the first day of a month");
   const db = createSupabaseServiceRoleClient();
 
-  const [{ data: period, error: periodError }, { data: employees, error: employeesError }, { data: stores, error: storesError }, { data: modes, error: modesError }] = await Promise.all([
+  const [{ data: period, error: periodError }, { data: employees, error: employeesError }, { data: stores, error: storesError }] = await Promise.all([
     db.from("payroll_periods").select("id").eq("period_month", periodMonth).maybeSingle<{ id: string }>(),
     db.from("employees").select("id, full_name, employee_status, is_active").order("full_name").returns<EmployeeRow[]>(),
     db.from("stores").select("id, name, city, timezone, workday_start_time, workday_end_time").returns<StoreRow[]>(),
-    db.from("city_payroll_modes").select("city, effective_from, calculation_mode, created_at").lte("effective_from", periodMonth).order("effective_from", { ascending: false }).order("created_at", { ascending: false }).returns<ModeRow[]>(),
   ]);
-  for (const error of [periodError, employeesError, storesError, modesError]) if (error) throw new Error(error.message);
+  for (const error of [periodError, employeesError, storesError]) if (error) throw new Error(error.message);
   if (!period?.id) throw new Error("Payroll period was not created before Academy calculation");
 
   const activeEmployees = employees ?? [];
@@ -173,9 +161,7 @@ export async function applyAcademyPayrollToCalculatedRows(
   }
   const storeRows = stores ?? [];
   const storeById = new Map(storeRows.map((store) => [store.id, store]));
-  const modeRows = modes ?? [];
-  const academyStores = storeRows.filter((store) => isRetailStoreForMotivation(store.name)
-    && store.city && resolveCityPayrollMode(modeRows, store.city, periodMonth.slice(0, 7)) === "academy");
+  const academyStores = storeRows.filter((store) => isRetailStoreForMotivation(store.name));
   const academyStoreIds = new Set(academyStores.map((store) => store.id));
 
   const monthEnd = new Date(Date.UTC(Number(periodMonth.slice(0, 4)), Number(periodMonth.slice(5, 7)), 0)).toISOString().slice(0, 10);
@@ -184,7 +170,6 @@ export async function applyAcademyPayrollToCalculatedRows(
     .select("id, store_id, shift_date, status, is_erroneous, stores(id, name, city, timezone, workday_start_time, workday_end_time), shift_closing_reports(gross_revenue, net_revenue, cash_returns, card_returns, receipt_count, items_sold_count), shift_participants(id, employee_id, participant_role, shift_work_times(paid_hours, confirmed_at))")
     .in("status", ["closed", "auto_closed"]).gte("shift_date", periodMonth).lt("shift_date", nextMonth)
     .order("shift_date").range(from, to).returns<ShiftRow[]>());
-  const shiftsById = new Map(monthShiftRows.map((shift) => [shift.id, shift]));
   const validMonthShifts = monthShiftRows.filter((shift) => !shift.is_erroneous);
 
   const monthTasksRaw = await fetchPages<TaskRow>((from, to) => db.from("tasks")
@@ -217,13 +202,13 @@ export async function applyAcademyPayrollToCalculatedRows(
       .eq("period_start", periodMonth).eq("period_end", monthEnd).returns<PlanRow[]>(),
     fetchPages<MetricRow>((from, to) => db.from("sales_metrics").select("employee_id, shift_id, store_id, gross_revenue, sales_pay_amount, receipt_count, items_sold_count")
       .eq("period_month", periodMonth).order("shift_id").range(from, to).returns<MetricRow[]>()),
-    fetchPages<EntryRow>((from, to) => db.from("payroll_entries").select("id, employee_id, shift_count, gross_revenue, sales_pay_amount, plan_bonus_amount, checklist_salary_per_shift, manual_bonus_amount, advance_amount, expiration_writeoff_amount, inventory_loss_amount, product_writeoff_amount, carryover_debt_amount, total_payout_amount, calculation_snapshot")
+    fetchPages<EntryRow>((from, to) => db.from("payroll_entries").select("id, employee_id, shift_count, gross_revenue, sales_pay_amount, plan_bonus_amount, checklist_salary_per_shift, base_salary_amount, manual_bonus_amount, advance_amount, expiration_writeoff_amount, inventory_loss_amount, product_writeoff_amount, carryover_debt_amount, total_payout_amount, calculation_snapshot")
       .eq("payroll_period_id", period.id).order("employee_id").range(from, to).returns<EntryRow[]>()),
     db.from("academy_payroll_packages").select("employee_id, amount, package_type")
       .eq("period_month", periodMonth).eq("status", "confirmed").returns<PaidPackageRow[]>(),
   ]);
   for (const result of [rateRows, planRows]) if (result.error) throw new Error(result.error.message);
-  if (metrics.length === 0 && monthShiftRows.length > 0) throw new Error("Sales metrics are required to reconcile the legacy payroll baseline");
+  if (metrics.length === 0 && monthShiftRows.length > 0) throw new Error("Sales metrics are required for payroll calculation");
   const ratesByLevel = new Map<number, PreviewRate>();
   for (const row of rateRows.data ?? []) if (!ratesByLevel.has(row.level)) ratesByLevel.set(row.level, {
     level: row.level,
@@ -364,57 +349,19 @@ export async function applyAcademyPayrollToCalculatedRows(
 
   const validShiftIds = new Set(validMonthShifts.map((shift) => shift.id));
   const validMetrics = metrics.filter((metric) => validShiftIds.has(metric.shift_id));
-  const metricsByEmployeeStore = new Map<string, MetricRow[]>();
-  for (const metric of validMetrics) {
-    const store = storeById.get(metric.store_id);
-    if (!store || !isRetailStoreForMotivation(store.name) || !store.city
-      || resolveCityPayrollMode(modeRows ?? [], store.city, periodMonth.slice(0, 7)) !== "legacy") continue;
-    const key = `${metric.employee_id}:${metric.store_id}`;
-    const rows = metricsByEmployeeStore.get(key) ?? [];
-    rows.push(metric);
-    metricsByEmployeeStore.set(key, rows);
-  }
-  const legacyStoreGross = new Map<string, number>();
-  for (const shift of validMonthShifts) {
-    const store = storeById.get(shift.store_id);
-    if (!store || !isRetailStoreForMotivation(store.name) || !store.city
-      || resolveCityPayrollMode(modeRows ?? [], store.city, periodMonth.slice(0, 7)) !== "legacy") continue;
-    const report = one(shift.shift_closing_reports);
-    legacyStoreGross.set(store.id, (legacyStoreGross.get(store.id) ?? 0) + amount(report?.gross_revenue));
-  }
-
   const entryByEmployee = new Map((entries ?? []).map((entry) => [entry.employee_id, entry]));
   const targetIds = employeeIds ? new Set(employeeIds) : new Set(allEmployeeIds);
   for (const employeeId of targetIds) {
     const entry = entryByEmployee.get(employeeId);
     const employee = employeeById.get(employeeId);
     if (!entry || !employee) continue;
-    const legacyMetrics = validMetrics.filter((metric) => metric.employee_id === employeeId && metricsByEmployeeStore.has(`${employeeId}:${metric.store_id}`));
-    const legacySales = legacyMetrics.reduce((sum, metric) => sum + amount(metric.sales_pay_amount), 0);
-    const legacyGrossRevenue = legacyMetrics.reduce((sum, metric) => sum + amount(metric.gross_revenue), 0);
-    const legacyCountedShiftIds = new Set(legacyMetrics.filter((metric) => {
-      const shift = shiftsById.get(metric.shift_id);
-      return shift ? shiftIsCountedByLegacyFormula(shift, metric) : false;
-    }).map((metric) => metric.shift_id));
-    let legacyPlanBonus = 0;
-    for (const store of storeRows) {
-      if (!isRetailStoreForMotivation(store.name) || !store.city
-        || resolveCityPayrollMode(modeRows ?? [], store.city, periodMonth.slice(0, 7)) !== "legacy") continue;
-      const storePlan = planByStore.get(store.id);
-      if (!storePlan || (legacyStoreGross.get(store.id) ?? 0) < amount(storePlan.sales_plan_amount)) continue;
-      const employeeStoreGross = legacyMetrics.filter((metric) => metric.store_id === store.id)
-        .reduce((sum, metric) => sum + amount(metric.gross_revenue), 0);
-      legacyPlanBonus += employeeStoreGross * 0.01;
-    }
-
     const academyResult = academyPreviewByEmployee.get(employeeId);
     const hasAcademyShift = (academyShiftsByEmployee.get(employeeId)?.length ?? 0) > 0;
     const academyRows = academyShiftsByEmployee.get(employeeId) ?? [];
     const academyGrossRevenue = validMetrics
       .filter((metric) => metric.employee_id === employeeId && academyStoreIds.has(metric.store_id))
       .reduce((sum, metric) => sum + amount(metric.gross_revenue), 0);
-    const totalGrossRevenue = legacyGrossRevenue + academyGrossRevenue;
-    const legacyShiftCount = legacyCountedShiftIds.size;
+    const totalGrossRevenue = academyGrossRevenue;
     const academyShiftCount = academyRows.length;
     const academyPay = hasAcademyShift ? academyResult?.hourlyPay ?? 0 : 0;
     const academyCommission = hasAcademyShift ? academyResult?.commission ?? 0 : 0;
@@ -423,12 +370,10 @@ export async function applyAcademyPayrollToCalculatedRows(
         + (academyResult?.commercialKpiBonus ?? 0) + (academyResult?.contestBonus ?? 0)
         + (academyResult?.acceptedPackages ?? 0)
       : 0;
-    const salaryPerLegacyShift = amount(entry.checklist_salary_per_shift);
-    const legacyBase = roundMoney(legacyShiftCount * salaryPerLegacyShift);
-    const baseSalary = roundMoney(legacyBase + academyPay);
-    const salesPay = roundMoney(legacySales + academyCommission);
-    const planBonus = roundMoney(legacyPlanBonus + academyAwards);
-    const shiftCount = legacyShiftCount + academyShiftCount;
+    const baseSalary = roundMoney(academyPay);
+    const salesPay = roundMoney(academyCommission);
+    const planBonus = roundMoney(academyAwards);
+    const shiftCount = academyShiftCount;
     const tracksDebtCarryover = periodMonth >= "2026-11-01";
     const carryoverDebt = tracksDebtCarryover ? debtCarryoverByEmployee.get(employeeId) ?? 0 : 0;
     const total = roundMoney(salesPay + planBonus + baseSalary + amount(entry.manual_bonus_amount)
@@ -455,18 +400,19 @@ export async function applyAcademyPayrollToCalculatedRows(
       commissionByStore: academyResult.commissionByStore,
       commissionByShift: academyResult.commissionByShift,
     } : null;
-    const nextSnapshot = {
-      ...(entry.calculation_snapshot ?? {}),
-      calculation_mode: hasAcademyShift ? "mixed_by_city" : "legacy",
+    const nextSnapshot = { ...(entry.calculation_snapshot ?? {}) };
+    delete nextSnapshot.legacy_city_payroll;
+    nextSnapshot.calculation_mode = "academy";
+    Object.assign(nextSnapshot, {
       ...(tracksDebtCarryover ? {
         carryover_debt_amount: carryoverDebt,
         carryover_debt_from_period: carryoverDebt > 0 ? debtCarryoverFromByEmployee.get(employeeId) ?? null : null,
       } : {}),
-      legacy_city_payroll: { grossRevenue: roundMoney(legacyGrossRevenue), salesPay: roundMoney(legacySales), shiftCount: legacyShiftCount, planBonus: roundMoney(legacyPlanBonus) },
       academy_payroll: academyBreakdown,
-    };
+    });
 
-    const valuesEqual = amount(entry.gross_revenue) === roundMoney(totalGrossRevenue)
+    const valuesEqual = amount(entry.checklist_salary_per_shift) === 0
+      && amount(entry.gross_revenue) === roundMoney(totalGrossRevenue)
       && amount(entry.sales_pay_amount) === salesPay
       && amount(entry.plan_bonus_amount) === planBonus
       && amount(entry.base_salary_amount) === baseSalary
@@ -480,6 +426,7 @@ export async function applyAcademyPayrollToCalculatedRows(
       gross_revenue: roundMoney(totalGrossRevenue),
       sales_pay_amount: salesPay,
       plan_bonus_amount: planBonus,
+      checklist_salary_per_shift: 0,
       base_salary_amount: baseSalary,
       total_payout_amount: total,
       calculation_snapshot: nextSnapshot,
