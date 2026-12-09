@@ -119,16 +119,15 @@ test("allocates a separate 10,000 network fund for each store", () => {
   assert.equal([...shares.values()].reduce((sum, value) => sum + value, 0), 20_000);
 });
 
-test("applies checklist quality to hourly pay per store but not to commission or bonuses", () => {
+test("reduces hourly pay only when checklist score is below nine", () => {
   const worker = employee("worker", {
-    shifts: [shift("a1", "a", { netRevenue: 1_000 }), shift("b1", "b", { netRevenue: 1_000 })],
-    checklistScores: [{ storeId: "a", score: 9 }, { storeId: "b", score: 8 }],
+    shifts: [shift("a1", "a", { netRevenue: 1_000 }), shift("b1", "b", { netRevenue: 1_000 }), shift("c1", "c")],
+    checklistScores: [{ storeId: "a", score: 9.09 }, { storeId: "b", score: 8 }],
   });
-  const result = calculateAcademyPayrollPreview([worker], [store("a"), store("b")], options());
-  assert.equal(result.employees[0].hourlyPay, 4_760);
+  const result = calculateAcademyPayrollPreview([worker], [store("a"), store("b"), store("c")], options());
+  assert.equal(result.employees[0].hourlyPay, 7_840);
   assert.equal(result.employees[0].commission, 40);
-  assert.equal(result.employees[0].checklistBonus, 0);
-  assert.equal(result.employees[0].checklistQualityByStore.a, 0.9);
+  assert.equal(result.employees[0].checklistQualityByStore.a, 1);
   assert.equal(result.employees[0].checklistQualityByStore.b, 0.8);
 });
 
