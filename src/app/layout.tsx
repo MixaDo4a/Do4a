@@ -1,6 +1,7 @@
 ﻿import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { RouteBackground } from "@/components/route-background";
+import { HolidayDecor } from "@/components/holiday-decor";
 
 export const metadata: Metadata = {
   applicationName: "Do4a",
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="ru">
       <body className="bg-[#050404]">
         <RouteBackground />
+        <HolidayDecor />
         <div className="relative z-10">{children}</div>
       </body>
     </html>
