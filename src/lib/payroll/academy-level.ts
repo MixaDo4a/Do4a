@@ -51,9 +51,7 @@ export function resolveAcademyPayLevel(
     );
 
   if (effective.length === 0) {
-    return hasLegacyFloor
-      ? { status: "ready", level: 3, source: "legacy_floor", history: null }
-      : { status: "ready", level: 1, source: "default", history: null };
+    return { status: "ready", level: 3, source: "default", history: null };
   }
 
   const latestDate = effective[0].pay_effective_from;
