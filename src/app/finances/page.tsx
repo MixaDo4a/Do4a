@@ -149,7 +149,7 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
 
         {form === "payroll-mode" && canManagePayrollModes ? <section className="mt-6 ui-panel p-4">
           <h2 className="font-semibold">Система начисления по городам</h2>
-          <p className="mt-1 text-sm text-muted">Новая настройка действует с выбранного месяца. Уже сохранённые расчётки остаются в истории.</p>
+          <p className="mt-1 text-sm text-muted">С ноября 2026 года по умолчанию действует расчёт Академии, уровень по умолчанию — 3. Архивную старую систему можно выбрать вручную для нужного месяца. Уже сохранённые расчётки не меняются до пересчёта.</p>
           {message === "saved" ? <p className="mt-3 text-sm text-brand">Настройка сохранена.</p> : null}
           {message === "error" ? <p className="mt-3 text-sm text-red-400">Не удалось сохранить настройку. Проверьте поля и права доступа.</p> : null}
           <form action="/finances/payroll-mode/save" className="mt-4 grid gap-3" method="post">
@@ -159,7 +159,7 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
             </select>
             <input className="h-11 rounded-md border border-line px-3" defaultValue={academyMonth} min="2026-11" name="effective_month" required type="month" />
             <select className="h-11 rounded-md border border-line px-3" name="calculation_mode" required>
-              <option value="legacy">Старая система без Академии</option>
+              <option value="legacy">Архивная старая система (ручной выбор)</option>
               <option value="academy">Система Академии</option>
             </select>
             <textarea className="min-h-20 rounded-md border border-line px-3 py-2" name="reason" minLength={4} placeholder="Причина изменения" required />
@@ -171,7 +171,7 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
               const configuredRow = (payrollModes ?? []).find((row) => row.city === city && row.calculation_mode === mode);
               return <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-2" key={city}>
                 <span className="font-semibold">{city}</span>
-                <span>{configuredRow ? `${mode === "academy" ? "Академия" : "Старая система"} · с ${configuredRow.effective_from.slice(0, 7)}` : "Старая система · настройки ещё не менялись"}</span>
+                <span>{configuredRow ? `${mode === "academy" ? "Академия" : "Архивная старая система"} · с ${configuredRow.effective_from.slice(0, 7)}` : mode === "academy" ? "Академия · действует по умолчанию" : "Архивная старая система"}</span>
               </div>;
             })}
           </div>

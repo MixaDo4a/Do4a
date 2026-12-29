@@ -17,27 +17,27 @@ const zone = "Asia/Vladivostok";
 const resolve = (history, month, createdAt = createdBeforeCutoff) =>
   resolveAcademyPayLevel(history, month, createdAt, zone);
 
-test("legacy employees have a LVL3 payroll floor starting in November", () => {
+test("employees without rank history default to LVL3", () => {
   assert.deepEqual(resolve([], "2026-11-01"), {
-    status: "ready", level: 3, source: "legacy_floor", history: null,
+    status: "ready", level: 3, source: "default", history: null,
   });
-  assert.equal(resolve([], "2026-10-01").level, 1);
+  assert.equal(resolve([], "2026-10-01").level, 3);
 });
 
-test("employees created on or after November 1 start at payroll LVL1 without history", () => {
+test("employees created on or after November 1 also default to payroll LVL3", () => {
   assert.deepEqual(resolve([], "2026-11-01", createdAtCutoff), {
-    status: "ready", level: 1, source: "default", history: null,
+    status: "ready", level: 3, source: "default", history: null,
   });
 });
 
-test("missing Academy profile still uses the employee creation rule", () => {
+test("missing Academy profile uses the same LVL3 default", () => {
   assert.equal(resolve([], "2026-11-01", createdBeforeCutoff).level, 3);
-  assert.equal(resolve([], "2026-11-01", createdAtCutoff).level, 1);
+  assert.equal(resolve([], "2026-11-01", createdAtCutoff).level, 3);
 });
 
 test("creation cutoff uses the store time zone", () => {
   assert.equal(resolveAcademyPayLevel([], "2026-11-01", createdAtCutoff, "Europe/Moscow").level, 3);
-  assert.equal(resolveAcademyPayLevel([], "2026-11-01", createdAtCutoff, zone).level, 1);
+  assert.equal(resolveAcademyPayLevel([], "2026-11-01", createdAtCutoff, zone).level, 3);
 });
 
 test("applies a confirmed level only from its effective month", () => {
@@ -55,7 +55,7 @@ test("legacy employees keep the LVL3 floor after a lower Academy rank", () => {
 
 test("new employees use their confirmed rank when it becomes effective", () => {
   const history = [rank(2, "2026-12-01")];
-  assert.equal(resolve(history, "2026-11-01", createdAtCutoff).level, 1);
+  assert.equal(resolve(history, "2026-11-01", createdAtCutoff).level, 3);
   assert.equal(resolve(history, "2026-12-01", createdAtCutoff).level, 2);
 });
 

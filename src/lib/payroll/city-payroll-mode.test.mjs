@@ -10,9 +10,10 @@ const row = (city, effective_from, calculation_mode, created_at = `${effective_f
   id,
 });
 
-test("defaults cities to legacy until an effective mode is configured", () => {
-  assert.equal(resolveCityPayrollMode([], "Хабаровск", "2026-11"), "legacy");
-  assert.equal(resolveCityPayrollMode([row("Владивосток", "2026-11-01", "academy")], "Хабаровск", "2026-11"), "legacy");
+test("defaults to Academy from launch while keeping pre-launch months legacy", () => {
+  assert.equal(resolveCityPayrollMode([], "Хабаровск", "2026-10"), "legacy");
+  assert.equal(resolveCityPayrollMode([], "Хабаровск", "2026-11"), "academy");
+  assert.equal(resolveCityPayrollMode([], "Владивосток", "2027-01"), "academy");
 });
 
 test("keeps old months on their prior mode and applies a switch from its selected month", () => {
