@@ -1,6 +1,7 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { getCurrentRoleCodes, hasAnyRole, MANAGE_ROLES } from "@/lib/auth/roles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServiceRoleClient } from "@/lib/supabase/service-role";
 import { applyAcademyPayrollToCalculatedRows } from "@/lib/payroll/academy-payroll-apply.server";
 
 function payrollUrl(request: NextRequest, message: string, periodMonth?: string, detail?: string) {
@@ -69,6 +70,29 @@ export async function POST(request: NextRequest) {
 
   if (error) {
     return NextResponse.redirect(payrollUrl(request, "calculate-error", periodMonth, error.message), 303);
+  }
+
+  const serviceClient = createSupabaseServiceRoleClient();
+  const { data: employees, error: employeesError } = await serviceClient
+    .from("employees")
+    .select("id")
+    .eq("is_active", true);
+
+  if (employeesError) {
+    return NextResponse.redirect(payrollUrl(request, "calculate-error", periodMonth, employeesError.message), 303);
+  }
+
+  for (let index = 0; index < (employees ?? []).length; index += 8) {
+    const results = await Promise.all((employees ?? []).slice(index, index + 8).map((employee) =>
+      supabase.rpc("calculate_employee_payroll_period", {
+        p_employee_id: employee.id,
+        p_period_month: `${periodMonth}-01`,
+      }),
+    ));
+    const employeeError = results.find((result) => result.error)?.error;
+    if (employeeError) {
+      return NextResponse.redirect(payrollUrl(request, "calculate-error", periodMonth, employeeError.message), 303);
+    }
   }
 
   try {
